@@ -1,0 +1,59 @@
+{
+    "name": "mibtech/aggregate-bundle",
+    "description": "Aggregate endpoints (group by, sums, intervals, totals) for API Platform resources",
+    "type": "symfony-bundle",
+    "license": "MIT",
+    "keywords": [
+        "api-platform",
+        "symfony",
+        "aggregate",
+        "group-by",
+        "doctrine"
+    ],
+    "require": {
+        "php": ">=8.5",
+        "ext-intl": "*",
+        "api-platform/doctrine-orm": "^5.0.9",
+        "api-platform/symfony": "^5.0.9",
+        "doctrine/doctrine-bundle": "^3.2",
+        "doctrine/orm": "^3.6",
+        "symfony/config": "^8.1",
+        "symfony/dependency-injection": "^8.1",
+        "symfony/framework-bundle": "^8.1",
+        "symfony/http-kernel": "^8.1",
+        "symfony/serializer": "^8.1",
+        "symfony/string": "^8.1",
+        "symfony/translation": "^8.1",
+        "symfony/yaml": "^8.1"
+    },
+    "require-dev": {
+        "api-platform/test": "^5.0.9",
+        "friendsofphp/php-cs-fixer": "^3.90",
+        "phpstan/phpstan": "^2.1",
+        "phpstan/phpstan-doctrine": "^2.0",
+        "phpstan/phpstan-symfony": "^2.0",
+        "phpunit/phpunit": "^13.1",
+        "symfony/browser-kit": "^8.1",
+        "symfony/expression-language": "^8.1",
+        "symfony/http-client": "^8.1",
+        "symfony/security-bundle": "^8.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "Mibtech\\AggregateBundle\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Mibtech\\AggregateBundle\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "scripts": {
+        "lint": "php-cs-fixer check --diff",
+        "phpstan": "phpstan analyse",
+        "test": "phpunit"
+    }
+}
