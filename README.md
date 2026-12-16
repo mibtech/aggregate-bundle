@@ -40,7 +40,14 @@ Declare them as API Platform query parameters:
 | `TextFilter` | `title=x`, `title[]=x`, and `[ne]`, `[contains]`, `[start]`, `[end]`, `[word]` |
 | `EnumFilter` | a case, a list of cases, `[ne]`; any other value is refused |
 | `DateFilter` | `[gt]`, `[gte]`, `[lt]`, `[lte]`, `[ne]` with a date or an ATOM date-time; a bare value or a range is refused |
+| `IriTreeFilter` | like `IriFilter`, on a direct relation or a path, one IRI or several, and also the records below each one in its tree; see below |
 | `SelfIriFilter` | the resource's own IRI, a list, `[ne]`; an IRI of another resource answers 400 with `filter.other_resource_iri`, translated in the `errors` domain |
+
+`IriTreeFilter` reads the tree from the related entity's relation to itself, `parent` by default (`new IriTreeFilter(parent: 'container')` to rename it), in one PostgreSQL `WITH RECURSIVE` query whatever the depth; a loop in the data ends the walk. An IRI of another resource, or of no record, matches nothing.
+
+```php
+'model.category' => new QueryParameter(filter: new IriTreeFilter(), description: 'The category, as an IRI. The categories below it are included.'),
+```
 
 `QueryParameterDecorator` runs on every operation. It adds each filter's value constraints (`ValueConstrainedFilterInterface`), casts an `EnumFilter` value to its enum, documents `IriFilter` parameters as IRIs, describes `FreeTextQueryFilter` parameters, sets `property` on a dotted key, and declares the base key of `order[...]` so strict validation accepts a sort.
 
