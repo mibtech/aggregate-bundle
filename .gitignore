@@ -1,0 +1,6 @@
+/vendor/
+/composer.lock
+/tests/Fixtures/var/
+/tests/Fixtures/config/
+/.phpunit.cache/
+/.php-cs-fixer.cache

@@ -1,0 +1,85 @@
+<?php
+
+namespace Mibtech\AggregateBundle\Tests\Fixtures;
+
+use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
+use ApiPlatform\Symfony\Bundle\ApiPlatformBundle;
+use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
+use Mibtech\AggregateBundle\MibtechAggregateBundle;
+use Psr\Log\NullLogger;
+use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
+use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
+use Symfony\Bundle\SecurityBundle\SecurityBundle;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\HttpKernel\Kernel;
+use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
+
+final class TestKernel extends Kernel
+{
+    use MicroKernelTrait;
+
+    public function registerBundles(): iterable
+    {
+        yield new FrameworkBundle();
+        yield new SecurityBundle();
+        yield new DoctrineBundle();
+        yield new ApiPlatformBundle();
+        yield new MibtechAggregateBundle();
+    }
+
+    public function getProjectDir(): string
+    {
+        return __DIR__;
+    }
+
+    protected function configureContainer(ContainerConfigurator $container): void
+    {
+        $container->extension('framework', [
+            'secret' => 'test',
+            'test' => true,
+            'http_method_override' => false,
+            'serializer' => ['enabled' => true],
+            'property_info' => ['enabled' => true],
+            'translator' => ['fallbacks' => ['en']],
+            'default_locale' => 'en',
+        ]);
+        $container->extension('security', [
+            'password_hashers' => ['Symfony\Component\Security\Core\User\InMemoryUser' => 'plaintext'],
+            'role_hierarchy' => ['ROLE_ADMIN' => ['ROLE_USER']],
+            'providers' => ['users' => ['memory' => ['users' => [
+                'user' => ['password' => 'user', 'roles' => ['ROLE_USER']],
+                'admin' => ['password' => 'admin', 'roles' => ['ROLE_ADMIN']],
+            ]]]],
+            'firewalls' => ['main' => ['stateless' => true, 'http_basic' => true]],
+        ]);
+        $container->extension('doctrine', [
+            'dbal' => ['url' => '%env(resolve:DATABASE_URL)%'],
+            'orm' => [
+                'naming_strategy' => 'doctrine.orm.naming_strategy.underscore_number_aware',
+                'mappings' => ['Fixtures' => [
+                    'type' => 'attribute',
+                    'dir' => '%kernel.project_dir%/Entity',
+                    'prefix' => 'Mibtech\AggregateBundle\Tests\Fixtures\Entity',
+                ]],
+            ],
+        ]);
+        $container->extension('api_platform', [
+            'title' => 'Aggregate bundle test',
+            'mapping' => ['paths' => ['%kernel.project_dir%/Entity']],
+            'formats' => ['jsonld' => ['application/ld+json']],
+            'docs_formats' => ['jsonopenapi' => ['application/vnd.openapi+json']],
+            'enable_swagger_ui' => false,
+            'enable_re_doc' => false,
+        ]);
+
+        $services = $container->services()->defaults()->autowire()->autoconfigure();
+        $services->set('logger', NullLogger::class);
+        $services->load('Mibtech\AggregateBundle\Tests\Fixtures\Extension\\', __DIR__.'/Extension');
+        $services->set('test.orders_status_filter', SearchFilter::class)->arg('$properties', ['orders.status' => 'exact'])->tag('api_platform.filter');
+    }
+
+    protected function configureRoutes(RoutingConfigurator $routes): void
+    {
+        $routes->import('.', 'api_platform');
+    }
+}
