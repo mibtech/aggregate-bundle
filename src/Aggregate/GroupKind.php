@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Aggregate;
+namespace Mibtech\FoundryBundle\Aggregate;
 
 enum GroupKind: string
 {

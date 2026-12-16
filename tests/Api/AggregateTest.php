@@ -1,17 +1,17 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Api;
+namespace Mibtech\FoundryBundle\Tests\Api;
 
 use Doctrine\Bundle\DoctrineBundle\Middleware\BacktraceDebugDataHolder;
-use Mibtech\AggregateBundle\Aggregate\AggregateQueryParser;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Customer;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Order;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Product;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Region;
+use Mibtech\FoundryBundle\Aggregate\AggregateQueryParser;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Order;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Product;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Region;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
-final class AggregateTest extends AggregateApiTestCase
+final class AggregateTest extends FoundryApiTestCase
 {
     private const string PATH = '/orders/aggregate';
     private const string EVERY_FUNCTION_BUT_DISTINCT = 'groupBy[]=customer&sum[]=amount&avg[]=amount&min[]=amount&max[]=amount&min[]=orderedAt&max[]=orderedAt';

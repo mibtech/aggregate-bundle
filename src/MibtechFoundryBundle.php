@@ -1,14 +1,14 @@
 <?php
 
-namespace Mibtech\AggregateBundle;
+namespace Mibtech\FoundryBundle;
 
 use ApiPlatform\Symfony\Bundle\ApiPlatformBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
-use Mibtech\AggregateBundle\Doctrine\Dql\CountOver;
-use Mibtech\AggregateBundle\Doctrine\Dql\DateTrunc;
-use Mibtech\AggregateBundle\Doctrine\Dql\OverAllGroups;
-use Mibtech\AggregateBundle\Extension\FieldPolicyInterface;
-use Mibtech\AggregateBundle\Extension\GroupByExpanderInterface;
+use Mibtech\FoundryBundle\Aggregate\Doctrine\Dql\CountOver;
+use Mibtech\FoundryBundle\Aggregate\Doctrine\Dql\DateTrunc;
+use Mibtech\FoundryBundle\Aggregate\Doctrine\Dql\OverAllGroups;
+use Mibtech\FoundryBundle\Aggregate\Extension\FieldPolicyInterface;
+use Mibtech\FoundryBundle\Aggregate\Extension\GroupByExpanderInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Kernel\AbstractBundle;
 use Symfony\Component\DependencyInjection\Kernel\RequiredBundle;
@@ -16,7 +16,7 @@ use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigura
 
 #[RequiredBundle(DoctrineBundle::class)]
 #[RequiredBundle(ApiPlatformBundle::class)]
-final class MibtechAggregateBundle extends AbstractBundle
+final class MibtechFoundryBundle extends AbstractBundle
 {
     public function prependExtension(ContainerConfigurator $configurator, ContainerBuilder $container): void
     {

@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Attribute;
+namespace Mibtech\FoundryBundle\Aggregate\Attribute;
 
 /** Adds GET /{resource}/aggregate beside the entity's collection; see the README for each argument. */
 #[\Attribute(\Attribute::TARGET_CLASS)]

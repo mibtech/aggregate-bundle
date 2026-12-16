@@ -1,13 +1,13 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Api;
+namespace Mibtech\FoundryBundle\Tests\Api;
 
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Customer;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Order;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Region;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Order;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Region;
 use PHPUnit\Framework\Attributes\DataProvider;
 
-final class OpenApiTest extends AggregateApiTestCase
+final class OpenApiTest extends FoundryApiTestCase
 {
     public function testEveryAggregateDocumentsTheFieldsItsParametersAccept(): void
     {

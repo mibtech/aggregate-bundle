@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Fixtures\Entity;
+namespace Mibtech\FoundryBundle\Tests\Fixtures\Entity;
 
 use Doctrine\ORM\Mapping as ORM;
 

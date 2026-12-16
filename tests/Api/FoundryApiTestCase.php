@@ -1,13 +1,13 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Api;
+namespace Mibtech\FoundryBundle\Tests\Api;
 
 use ApiPlatform\Test\ApiTestCase;
 use ApiPlatform\Test\Client;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 
-abstract class AggregateApiTestCase extends ApiTestCase
+abstract class FoundryApiTestCase extends ApiTestCase
 {
     protected static ?bool $alwaysBootKernel = true;
 

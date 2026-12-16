@@ -1,8 +1,8 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Serializer;
+namespace Mibtech\FoundryBundle\Aggregate\Serializer;
 
-use Mibtech\AggregateBundle\Aggregate\AggregatePage;
+use Mibtech\FoundryBundle\Aggregate\AggregatePage;
 use Symfony\Component\Serializer\Normalizer\NormalizerAwareInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerAwareTrait;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;

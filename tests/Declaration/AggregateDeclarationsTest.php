@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Declaration;
+namespace Mibtech\FoundryBundle\Tests\Declaration;
 
 use ApiPlatform\Doctrine\Orm\Filter\ExactFilter;
 use ApiPlatform\Doctrine\Orm\Filter\ExistsFilter;
@@ -13,18 +13,18 @@ use ApiPlatform\Metadata\QueryParameter;
 use ApiPlatform\Metadata\Resource\Factory\ResourceMetadataCollectionFactoryInterface;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
-use Mibtech\AggregateBundle\Aggregate\AggregateDeclarations;
-use Mibtech\AggregateBundle\Aggregate\GroupKind;
-use Mibtech\AggregateBundle\Aggregate\ServedFields;
-use Mibtech\AggregateBundle\Attribute\Aggregatable;
-use Mibtech\AggregateBundle\Extension\FieldPolicyInterface;
-use Mibtech\AggregateBundle\Extension\RowPreservingFilterInterface;
-use Mibtech\AggregateBundle\Metadata\AggregateOperationDecorator;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Customer;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Order;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Region;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Tag;
-use Mibtech\AggregateBundle\Tests\Fixtures\Extension\PersonalDataPolicy;
+use Mibtech\FoundryBundle\Aggregate\AggregateDeclarations;
+use Mibtech\FoundryBundle\Aggregate\Attribute\Aggregatable;
+use Mibtech\FoundryBundle\Aggregate\Extension\FieldPolicyInterface;
+use Mibtech\FoundryBundle\Aggregate\Extension\RowPreservingFilterInterface;
+use Mibtech\FoundryBundle\Aggregate\GroupKind;
+use Mibtech\FoundryBundle\Aggregate\Metadata\AggregateOperationDecorator;
+use Mibtech\FoundryBundle\Aggregate\ServedFields;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Order;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Region;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Tag;
+use Mibtech\FoundryBundle\Tests\Fixtures\Extension\PersonalDataPolicy;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Container\ContainerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;

@@ -1,10 +1,10 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Fixtures\Extension;
+namespace Mibtech\FoundryBundle\Tests\Fixtures\Extension;
 
 use Doctrine\ORM\Mapping\ClassMetadata;
-use Mibtech\AggregateBundle\Extension\GroupByExpanderInterface;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Customer;
+use Mibtech\FoundryBundle\Aggregate\Extension\GroupByExpanderInterface;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
 
 final class CustomerRegionAxis implements GroupByExpanderInterface
 {

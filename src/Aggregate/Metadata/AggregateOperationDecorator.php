@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Metadata;
+namespace Mibtech\FoundryBundle\Aggregate\Metadata;
 
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\HttpOperation;
@@ -10,13 +10,13 @@ use ApiPlatform\Metadata\QueryParameter;
 use ApiPlatform\Metadata\Resource\Factory\ResourceMetadataCollectionFactoryInterface;
 use ApiPlatform\Metadata\Resource\ResourceMetadataCollection;
 use ApiPlatform\OpenApi\Model\Operation as OpenApiOperation;
-use Mibtech\AggregateBundle\Aggregate\AggregateDeclaration;
-use Mibtech\AggregateBundle\Aggregate\AggregateDeclarations;
-use Mibtech\AggregateBundle\Aggregate\AggregateFunction;
-use Mibtech\AggregateBundle\Aggregate\AggregateResponseSchema;
-use Mibtech\AggregateBundle\Aggregate\Interval;
-use Mibtech\AggregateBundle\Attribute\Aggregatable;
-use Mibtech\AggregateBundle\State\AggregateProvider;
+use Mibtech\FoundryBundle\Aggregate\AggregateDeclaration;
+use Mibtech\FoundryBundle\Aggregate\AggregateDeclarations;
+use Mibtech\FoundryBundle\Aggregate\AggregateFunction;
+use Mibtech\FoundryBundle\Aggregate\AggregateResponseSchema;
+use Mibtech\FoundryBundle\Aggregate\Attribute\Aggregatable;
+use Mibtech\FoundryBundle\Aggregate\Interval;
+use Mibtech\FoundryBundle\Aggregate\State\AggregateProvider;
 
 /** Decorates outside the factories that build the collection's parameters, so it copies them complete. */
 final readonly class AggregateOperationDecorator implements ResourceMetadataCollectionFactoryInterface

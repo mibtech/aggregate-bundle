@@ -1,8 +1,8 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Unit;
+namespace Mibtech\FoundryBundle\Tests\Unit;
 
-use Mibtech\AggregateBundle\Aggregate\DecimalRounding;
+use Mibtech\FoundryBundle\Aggregate\DecimalRounding;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
