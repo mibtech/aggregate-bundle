@@ -12,7 +12,6 @@ use ApiPlatform\Metadata\Parameter;
 use ApiPlatform\Metadata\ParameterProviderFilterInterface;
 use ApiPlatform\OpenApi\Model\Parameter as OpenApiParameter;
 use ApiPlatform\State\ParameterNotFound;
-use ApiPlatform\State\ParameterProvider\IriConverterParameterProvider;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Types\Type;
 use Doctrine\ORM\EntityManagerInterface;
@@ -28,9 +27,36 @@ final readonly class IriTreeFilter implements FilterInterface, OpenApiParameterF
     {
     }
 
+    /**
+     * The tree the path leads to; QueryParameterDecorator calls it so a wrong declaration fails the metadata build.
+     *
+     * @param class-string $class
+     *
+     * @return ClassMetadata<object>
+     */
+    public function tree(EntityManagerInterface $entityManager, string $class, string $path): ClassMetadata
+    {
+        $metadata = $entityManager->getClassMetadata($class);
+        foreach (explode('.', $path) as $hop) {
+            if (!$metadata->hasAssociation($hop) || !$metadata->isSingleValuedAssociation($hop)) {
+                throw new \LogicException(\sprintf('IriTreeFilter on %s "%s": "%s" is not a to-one relation.', $class, $path, $hop));
+            }
+            if (!$metadata->getAssociationMapping($hop)->isOwningSide()) {
+                throw new \LogicException(\sprintf('IriTreeFilter on %s "%s": "%s" is not the owning side of its relation.', $class, $path, $hop));
+            }
+            $metadata = $entityManager->getClassMetadata($metadata->getAssociationTargetClass($hop));
+        }
+        $mapping = $metadata->hasAssociation($this->parent) ? $metadata->getAssociationMapping($this->parent) : null;
+        if (!$mapping instanceof ToOneOwningSideMapping || $mapping->targetEntity !== $metadata->name || 1 !== \count($mapping->joinColumns)) {
+            throw new \LogicException(\sprintf('IriTreeFilter on %s "%s": %s has no "%s" relation to itself with one join column.', $class, $path, $metadata->name, $this->parent));
+        }
+
+        return $metadata;
+    }
+
     public static function getParameterProvider(): string
     {
-        return IriConverterParameterProvider::class;
+        return IriTreeParameterProvider::class;
     }
 
     public function apply(QueryBuilder $queryBuilder, QueryNameGeneratorInterface $queryNameGenerator, string $resourceClass, ?Operation $operation = null, array $context = []): void
@@ -43,16 +69,15 @@ final readonly class IriTreeFilter implements FilterInterface, OpenApiParameterF
         }
 
         $entityManager = $queryBuilder->getEntityManager();
-        $hops = explode('.', $parameter->getProperty() ?? (string) $parameter->getKey());
+        $path = $parameter->getProperty() ?? (string) $parameter->getKey();
+        /** @var class-string $resourceClass */
+        $tree = $this->tree($entityManager, $resourceClass, $path);
+        $hops = explode('.', $path);
         $relation = (string) array_pop($hops);
         $alias = $queryBuilder->getRootAliases()[0];
-        /** @var class-string $class */
-        $class = $resourceClass;
         foreach ($hops as $hop) {
-            $class = $entityManager->getClassMetadata($class)->getAssociationTargetClass($hop);
             $alias = QueryBuilderHelper::addJoinOnce($queryBuilder, $queryNameGenerator, $alias, $hop);
         }
-        $tree = $entityManager->getClassMetadata($entityManager->getClassMetadata($class)->getAssociationTargetClass($relation));
 
         $roots = array_values(array_filter(\is_array($value) ? $value : [$value], static fn (mixed $record): bool => $record instanceof $tree->name));
         $ids = [] === $roots ? [] : $this->withDescendants($entityManager, $tree, $roots);
@@ -87,10 +112,8 @@ final readonly class IriTreeFilter implements FilterInterface, OpenApiParameterF
      */
     private function withDescendants(EntityManagerInterface $entityManager, ClassMetadata $tree, array $roots): array
     {
-        $mapping = $tree->hasAssociation($this->parent) ? $tree->getAssociationMapping($this->parent) : null;
-        if (!$mapping instanceof ToOneOwningSideMapping || $mapping->targetEntity !== $tree->name || 1 !== \count($mapping->joinColumns)) {
-            throw new \LogicException(\sprintf('%s has no "%s" relation to itself with one join column, so IriTreeFilter cannot walk its tree.', $tree->name, $this->parent));
-        }
+        $mapping = $tree->getAssociationMapping($this->parent);
+        \assert($mapping instanceof ToOneOwningSideMapping);
 
         $identifier = $tree->getSingleIdentifierFieldName();
         $platform = $entityManager->getConnection()->getDatabasePlatform();

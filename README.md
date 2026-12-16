@@ -43,7 +43,7 @@ Declare them as API Platform query parameters:
 | `IriTreeFilter` | like `IriFilter`, on a direct relation or a path, one IRI or several, and also the records below each one in its tree; see below |
 | `SelfIriFilter` | the resource's own IRI, a list, `[ne]`; an IRI of another resource answers 400 with `filter.other_resource_iri`, translated in the `errors` domain |
 
-`IriTreeFilter` reads the tree from the related entity's relation to itself, `parent` by default (`new IriTreeFilter(parent: 'container')` to rename it), in one PostgreSQL `WITH RECURSIVE` query whatever the depth; a loop in the data ends the walk. An IRI of another resource, or of no record, matches nothing.
+`IriTreeFilter` reads the tree from the related entity's relation to itself, `parent` by default (`new IriTreeFilter(parent: 'container')` to rename it), in one PostgreSQL `WITH RECURSIVE` query whatever the depth; a loop in the data ends the walk. An IRI of another resource, or of no record, matches nothing; an operator such as `[ne]` is refused with a 422. A path that is not a chain of owning to-one relations, or a tree without that parent relation, fails when the metadata is built.
 
 ```php
 'model.category' => new QueryParameter(filter: new IriTreeFilter(), description: 'The category, as an IRI. The categories below it are included.'),

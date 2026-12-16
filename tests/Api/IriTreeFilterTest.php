@@ -69,6 +69,14 @@ final class IriTreeFilterTest extends FoundryApiTestCase
         self::assertSame([], $this->names('model.category=/categories/999999'));
     }
 
+    public function testAnOperatorIsRefused(): void
+    {
+        foreach (['model.category[ne]=', 'place[foo]='] as $query) {
+            self::client()->request('GET', '/items?'.$query.$this->iri('tools'));
+            self::assertResponseStatusCodeSame(422, $query);
+        }
+    }
+
     public function testTheTreeIsReadInOneRecursiveQuery(): void
     {
         $client = self::client();
