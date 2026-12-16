@@ -14,7 +14,7 @@ final class OpenApiTest extends AggregateApiTestCase
         $document = self::document();
         self::assertArrayHasKey('HydraCollectionBaseSchema', $document['components']['schemas']);
         $aggregates = array_filter($document['paths'], static fn (string $path): bool => str_ends_with($path, '/aggregate'), \ARRAY_FILTER_USE_KEY);
-        self::assertSame(['/customers/aggregate', '/orders/aggregate'], array_keys($aggregates));
+        self::assertSame(['/customers/aggregate', '/orders/aggregate', '/products/aggregate'], array_keys($aggregates), 'one aggregate per class, beside its shortest collection');
 
         foreach ($aggregates as $path => $item) {
             $accepted = [];

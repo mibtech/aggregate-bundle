@@ -4,6 +4,7 @@ namespace Mibtech\AggregateBundle\Tests\Fixtures\Entity;
 
 use ApiPlatform\Doctrine\Orm\Filter\ComparisonFilter;
 use ApiPlatform\Doctrine\Orm\Filter\ExactFilter;
+use ApiPlatform\Metadata\ApiProperty;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\QueryParameter;
@@ -12,6 +13,7 @@ use Doctrine\Common\Collections\Collection;
 use Doctrine\ORM\Mapping as ORM;
 use Mibtech\AggregateBundle\Attribute\Aggregatable;
 use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Serializer\Attribute\SerializedName;
 
 #[ORM\Entity]
 #[Aggregatable(dayWindow: 31)]
@@ -40,7 +42,7 @@ class Customer
         #[Groups(['customer:read', 'customer:ref'])]
         public ?string $country = null,
         #[ORM\ManyToOne]
-        #[Groups(['customer:read'])]
+        #[Groups(['customer:read', 'customer:ref'])]
         public ?Region $region = null,
         #[ORM\Column(nullable: true)]
         #[Groups(['customer:read'])]
@@ -54,4 +56,18 @@ class Customer
     ) {
         $this->orders = new ArrayCollection();
     }
+
+    #[ORM\Column(nullable: true)]
+    #[Groups(['customer:read', 'customer:ref'])]
+    #[ApiProperty(security: "is_granted('ROLE_ADMIN')")]
+    public ?string $segment = null;
+
+    #[ORM\Column(nullable: true)]
+    #[Groups(['customer:read'])]
+    #[SerializedName('level')]
+    public ?string $tier = null;
+
+    #[ORM\OneToOne(mappedBy: 'customer')]
+    #[Groups(['customer:read'])]
+    public ?Profile $profile = null;
 }

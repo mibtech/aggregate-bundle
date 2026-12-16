@@ -16,7 +16,7 @@ Flex has no recipe for it: add the bundle to `config/bundles.php` if it is not t
 Mibtech\AggregateBundle\MibtechAggregateBundle::class => ['all' => true],
 ```
 
-The bundle registers its DQL functions (`DATE_TRUNC`, `COUNT_OVER`, `SUM_OVER`, `MIN_OVER`, `MAX_OVER`) and its translations itself.
+The bundle registers its translations and its DQL functions (`DATE_TRUNC`, `COUNT_OVER`, `SUM_OVER`, `MIN_OVER`, `MAX_OVER`) itself. The functions reach a single default entity manager only; with several, register them on each in your Doctrine config.
 
 ## Use
 
@@ -28,11 +28,11 @@ Mark an entity that has a `GetCollection`:
 class Order
 ```
 
-- `groupBy`: the fields a call may group by, including to-one paths. Left out (`null`), it is derived from the served string, boolean, enum and date fields and to-one relations.
+- `groupBy`: the fields a call may group by, including to-one paths. Left out (`null`), it is derived from the served string, boolean, enum and date fields and owning to-one relations. A path such as `customer.country` needs the list to declare the `customer:ref` group, and may read only the fields of that group.
 - `measures`: the numeric fields that `sum`, `avg`, `min` and `max` accept.
 - `dayWindow`: when set, grouping a date by day needs both date bounds, at most that many days apart.
 
-The aggregate operation is cloned from the collection, so its security, filters, formats and Doctrine query extensions apply. Sorting parameters are dropped. A declaration the rules refuse (a to-many path, a text or unique column, a filter that crosses a to-many relation) fails when the metadata is built.
+The aggregate operation is cloned from the class's shortest collection without URI variables, so its security, filters, formats and Doctrine query extensions apply; sorting parameters are dropped. A field under `ApiProperty(security: ...)`, on the root or on any record of a path, is accepted only for a caller who may read it; an expression that needs `object` denies it. A declaration the rules refuse (a to-many path, a text or unique column, a composite identifier, a filter that crosses a to-many relation) fails when the metadata is built.
 
 ## Example
 
@@ -52,17 +52,16 @@ A call takes `groupBy[]`, `interval[<date>]=day|week|month|quarter|year`, `sum[]
 }
 ```
 
-A related record is shown with its `<snake_case short name>:ref` serialization group (`customer:ref` here). Decimals are strings at the column's scale. An undeclared field answers 422 with a message from the `aggregate` translation domain. The OpenAPI document describes each aggregate response.
+A relation key shows the related record in its `<snake_case short name>:ref` group (`customer:ref` here) when the list declares that group, and its IRI alone otherwise. The record is read through its own collection's Doctrine query extensions; one they leave out is shown as its IRI alone. Decimals are strings at the column's scale. An undeclared field answers 422 with a message from the `aggregate` translation domain. The OpenAPI document describes each aggregate response.
 
 ## Extension points
 
-Each is an interface; a service that implements it is tagged by autoconfiguration.
+A service implementing one of the first two is tagged by autoconfiguration; the third marks a filter class.
 
 | Interface | Use |
 |---|---|
 | `FieldPolicyInterface` | Fields never shown as a key or measure (such as personal data), classes never reached through a path, fields left out of a derived `groupBy`. |
 | `GroupByExpanderInterface` | Adds the keys a declared key implies, such as the parents of a relation. |
-| `RelatedRecordScoperInterface` | Restricts the records a relation key names; a record left out is shown as its IRI alone. |
 | `RowPreservingFilterInterface` | Marks a filter that never multiplies rows, so it may cross a to-many relation. |
 
 ## License

@@ -2,6 +2,7 @@
 
 namespace Mibtech\AggregateBundle\Tests\Fixtures;
 
+use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Symfony\Bundle\ApiPlatformBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Mibtech\AggregateBundle\MibtechAggregateBundle;
@@ -74,6 +75,7 @@ final class TestKernel extends Kernel
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set('logger', NullLogger::class);
         $services->load('Mibtech\AggregateBundle\Tests\Fixtures\Extension\\', __DIR__.'/Extension');
+        $services->set('test.orders_status_filter', SearchFilter::class)->arg('$properties', ['orders.status' => 'exact'])->tag('api_platform.filter');
     }
 
     protected function configureRoutes(RoutingConfigurator $routes): void

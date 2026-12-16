@@ -8,6 +8,7 @@ use ApiPlatform\Doctrine\Orm\Util\QueryNameGenerator;
 use ApiPlatform\Metadata\IriConverterInterface;
 use ApiPlatform\Metadata\Operation;
 use ApiPlatform\Metadata\Property\Factory\PropertyMetadataFactoryInterface;
+use ApiPlatform\Metadata\Resource\Factory\ResourceMetadataCollectionFactoryInterface;
 use ApiPlatform\Metadata\ResourceAccessCheckerInterface;
 use ApiPlatform\State\Pagination\Pagination;
 use ApiPlatform\State\ProviderInterface;
@@ -22,11 +23,13 @@ use Mibtech\AggregateBundle\Aggregate\AggregateFunction;
 use Mibtech\AggregateBundle\Aggregate\AggregatePage;
 use Mibtech\AggregateBundle\Aggregate\AggregateQuery;
 use Mibtech\AggregateBundle\Aggregate\AggregateQueryParser;
+use Mibtech\AggregateBundle\Aggregate\AggregateRefusedException;
 use Mibtech\AggregateBundle\Aggregate\AggregateRow;
 use Mibtech\AggregateBundle\Aggregate\AggregateValueType;
 use Mibtech\AggregateBundle\Aggregate\DecimalRounding;
 use Mibtech\AggregateBundle\Aggregate\GroupKind;
-use Mibtech\AggregateBundle\Extension\RelatedRecordScoperInterface;
+use Mibtech\AggregateBundle\Metadata\AggregateOperationDecorator;
+use Symfony\Component\ExpressionLanguage\SyntaxError;
 
 /** @implements ProviderInterface<AggregatePage> */
 final readonly class AggregateProvider implements ProviderInterface
@@ -37,14 +40,13 @@ final readonly class AggregateProvider implements ProviderInterface
 
     /**
      * @param iterable<QueryCollectionExtensionInterface> $collectionExtensions
-     * @param iterable<RelatedRecordScoperInterface>      $scopers
      */
     public function __construct(
         private ManagerRegistry $doctrine,
         private iterable $collectionExtensions,
         private AggregateQueryParser $parser,
         private Pagination $pagination,
-        private iterable $scopers,
+        private ResourceMetadataCollectionFactoryInterface $resourceMetadata,
         private IriConverterInterface $iriConverter,
         private PropertyMetadataFactoryInterface $propertyMetadata,
         private ?ResourceAccessCheckerInterface $access = null,
@@ -54,8 +56,7 @@ final readonly class AggregateProvider implements ProviderInterface
     public function provide(Operation $operation, array $uriVariables = [], array $context = []): AggregatePage
     {
         $declaration = AggregateDeclaration::fromOperation($operation) ?? throw new \LogicException('Not an aggregate operation.');
-        $declaration = $declaration->without($this->deniedFields($declaration));
-        $query = $this->parser->parse($declaration, $operation);
+        $query = $this->authorizedQuery($declaration, $operation);
         $base = $this->filteredQueryBuilder($declaration->entity, $operation, $context);
 
         $page = $this->pagination->getPage($context);
@@ -69,7 +70,7 @@ final readonly class AggregateProvider implements ProviderInterface
         $grouped = $this->scalars($base, $declaration, $query, true)->setFirstResult($offset)->setMaxResults($limit);
         /** @var list<array<string, mixed>> $rows */
         $rows = $grouped->getQuery()->getArrayResult();
-        $first = $rows[0] ?? ([] === $rows && $offset > 0 ? $this->firstGroup($grouped) : null);
+        $first = $rows[0] ?? ($offset > 0 || 0 === $limit ? $this->firstGroup($grouped) : null);
         $totals = $query->asks(AggregateFunction::Distinct)
             ? $this->ungrouped($base, $declaration, $query)
             : $this->row($declaration, $query, self::totalsOverAllGroups($query, $first), [], false);
@@ -84,21 +85,61 @@ final readonly class AggregateProvider implements ProviderInterface
         );
     }
 
-    /** @return list<string> */
-    private function deniedFields(AggregateDeclaration $declaration): array
+    /** Checks only the fields the call names; a refusal leaves the unreadable fields out of its accepted lists. */
+    private function authorizedQuery(AggregateDeclaration $declaration, Operation $operation): AggregateQuery
+    {
+        try {
+            $query = $this->parser->parse($declaration, $operation);
+            if ([] === $this->deniedFields($declaration->entity, $query->fields())) {
+                return $query;
+            }
+        } catch (AggregateRefusedException) {
+        }
+
+        return $this->parser->parse($declaration->without($this->deniedFields($declaration->entity, [...$declaration->groupByFields(), ...$declaration->measureFields()])), $operation);
+    }
+
+    /**
+     * @param class-string $entity
+     * @param list<string> $paths
+     *
+     * @return list<string>
+     */
+    private function deniedFields(string $entity, array $paths): array
     {
         if (null === $this->access) {
             return [];
         }
-        $denied = [];
-        foreach ([...$declaration->groupByFields(), ...$declaration->measureFields()] as $field) {
-            $security = $this->propertyMetadata->create($declaration->entity, $field)->getSecurity();
-            if (null !== $security && !$this->access->isGranted($declaration->entity, (string) $security, ['property' => $field])) {
-                $denied[] = $field;
-            }
-        }
 
-        return $denied;
+        return array_values(array_filter($paths, function (string $path) use ($entity): bool {
+            $class = $entity;
+            foreach (explode('.', $path) as $field) {
+                if (!$this->mayRead($class, $field)) {
+                    return true;
+                }
+                $metadata = $this->manager($class)->getClassMetadata($class);
+                if ($metadata->hasAssociation($field)) {
+                    $class = $metadata->getAssociationTargetClass($field);
+                }
+            }
+
+            return false;
+        }));
+    }
+
+    /** @param class-string $class */
+    private function mayRead(string $class, string $field): bool
+    {
+        $security = $this->propertyMetadata->create($class, $field)->getSecurity();
+        if (null === $security || null === $this->access) {
+            return true;
+        }
+        try {
+            return $this->access->isGranted($class, (string) $security, ['property' => $field, 'object' => null]);
+        } catch (\RuntimeException|SyntaxError) {
+            // An expression that needs the record (`object`) cannot be decided over a group of rows.
+            return false;
+        }
     }
 
     /**
@@ -264,7 +305,7 @@ final readonly class AggregateProvider implements ProviderInterface
             $ids = array_values(array_unique(array_filter(array_column($rows, 'k'.$i), static fn (mixed $id): bool => null !== $id)));
             $target = $declaration->relationTargets[$field];
             $identifier = $this->manager($target)->getClassMetadata($target)->getSingleIdentifierFieldName();
-            $records = [] === $ids ? [] : $this->scopedRecords($target, $identifier, $ids);
+            $records = [] === $ids || !$declaration->isShownByRef($field) ? [] : $this->readableRecords($target, $identifier, $ids);
             $references[$field] = [];
             foreach ($ids as $id) {
                 $references[$field][$id] = $records[$id] ?? $this->iriConverter->getIriFromResource($target, context: ['uri_variables' => [$identifier => $id]]);
@@ -280,17 +321,14 @@ final readonly class AggregateProvider implements ProviderInterface
      *
      * @return array<int|string, object> id → entity
      */
-    private function scopedRecords(string $target, string $identifier, array $ids): array
+    private function readableRecords(string $target, string $identifier, array $ids): array
     {
         $manager = $this->manager($target);
         $metadata = $manager->getClassMetadata($target);
-        $queryBuilder = $manager->getRepository($target)->createQueryBuilder('o')
-            ->andWhere(\sprintf('o.%s IN (:aggregate_keys)', $identifier))
-            ->setParameter('aggregate_keys', $ids);
+        $collection = AggregateOperationDecorator::primaryCollection($this->resourceMetadata->create($target), $target);
+        $queryBuilder = null === $collection ? $manager->getRepository($target)->createQueryBuilder('o') : $this->filteredQueryBuilder($target, $collection, []);
+        $queryBuilder->andWhere(\sprintf('o.%s IN (:aggregate_keys)', $identifier))->setParameter('aggregate_keys', $ids);
         self::fetchJoinNeverLazyInverseToOnes($queryBuilder, $metadata);
-        foreach ($this->scopers as $scoper) {
-            $scoper->scope($queryBuilder, $target);
-        }
 
         $records = [];
         foreach ($queryBuilder->getQuery()->getResult() as $entity) {
@@ -354,7 +392,7 @@ final readonly class AggregateProvider implements ProviderInterface
             AggregateValueType::Count, AggregateValueType::Integer => (int) $value,
             AggregateValueType::DateTime => ($value instanceof \DateTimeInterface ? $value : new \DateTimeImmutable((string) $value))->format(\DateTimeInterface::ATOM),
             AggregateValueType::Decimal => match (true) {
-                AggregateFunction::Avg === $function => number_format((float) $value, max(2, $declaration->scaleOf($field)), '.', ''),
+                AggregateFunction::Avg === $function => DecimalRounding::halfAwayFromZero((string) $value, max(2, $declaration->scaleOf($field))),
                 $declaration->scaleOf($field) > 0 => DecimalRounding::halfAwayFromZero((string) $value, $declaration->scaleOf($field)),
                 default => (string) $value,
             },

@@ -9,7 +9,6 @@ use Mibtech\AggregateBundle\Doctrine\Dql\DateTrunc;
 use Mibtech\AggregateBundle\Doctrine\Dql\OverAllGroups;
 use Mibtech\AggregateBundle\Extension\FieldPolicyInterface;
 use Mibtech\AggregateBundle\Extension\GroupByExpanderInterface;
-use Mibtech\AggregateBundle\Extension\RelatedRecordScoperInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Kernel\AbstractBundle;
 use Symfony\Component\DependencyInjection\Kernel\RequiredBundle;
@@ -41,7 +40,7 @@ final class MibtechAggregateBundle extends AbstractBundle
     {
         $configurator->import('../config/services.php');
 
-        foreach ([FieldPolicyInterface::class, GroupByExpanderInterface::class, RelatedRecordScoperInterface::class] as $extensionPoint) {
+        foreach ([FieldPolicyInterface::class, GroupByExpanderInterface::class] as $extensionPoint) {
             $container->registerForAutoconfiguration($extensionPoint)->addTag($extensionPoint::TAG);
         }
     }

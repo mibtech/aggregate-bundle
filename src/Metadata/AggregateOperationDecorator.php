@@ -37,28 +37,46 @@ final readonly class AggregateOperationDecorator implements ResourceMetadataColl
             return $collection;
         }
 
-        foreach ($collection as $resource) {
-            $operations = $resource->getOperations();
-            $primary = null === $operations ? null : self::primaryCollection($operations, $resourceClass);
-            if (null !== $operations && null !== $primary) {
-                $aggregate = $this->aggregateOperation($resourceClass, $primary, $attribute);
-                $operations->add((string) $aggregate->getName(), $aggregate);
-            }
+        $found = self::primaryWithItsOperations($collection, $resourceClass);
+        if (null !== $found) {
+            [$primary, $owner] = $found;
+            $aggregate = $this->aggregateOperation($resourceClass, $primary, $attribute);
+            $owner->add((string) $aggregate->getName(), $aggregate);
         }
 
         return $collection;
     }
 
+    /** The class's own collection without URI variables and with the shortest path, over all its resources. */
+    public static function primaryCollection(ResourceMetadataCollection $collection, string $resourceClass): ?GetCollection
+    {
+        return self::primaryWithItsOperations($collection, $resourceClass)[0] ?? null;
+    }
+
+    /** @return array{GetCollection, Operations<HttpOperation>}|null */
+    private static function primaryWithItsOperations(ResourceMetadataCollection $collection, string $resourceClass): ?array
+    {
+        $found = null;
+        foreach ($collection as $resource) {
+            $operations = $resource->getOperations();
+            $candidate = null === $operations ? null : self::shortestCollection($operations, $resourceClass);
+            if (null !== $operations && null !== $candidate && (null === $found || self::depth($candidate) < self::depth($found[0]))) {
+                $found = [$candidate, $operations];
+            }
+        }
+
+        return $found;
+    }
+
     /** @param Operations<HttpOperation> $operations */
-    public static function primaryCollection(Operations $operations, string $resourceClass): ?GetCollection
+    private static function shortestCollection(Operations $operations, string $resourceClass): ?GetCollection
     {
         $primary = null;
         foreach ($operations as $operation) {
             if (!$operation instanceof GetCollection || $operation->getClass() !== $resourceClass || isset($operation->getExtraProperties()[AggregateDeclaration::EXTRA_PROPERTY])) {
                 continue;
             }
-            $route = AggregateDeclarations::routeOf($operation);
-            if (!str_contains($route, '{') && (null === $primary || substr_count($route, '/') < substr_count(AggregateDeclarations::routeOf($primary), '/'))) {
+            if (!str_contains(AggregateDeclarations::routeOf($operation), '{') && (null === $primary || self::depth($operation) < self::depth($primary))) {
                 $primary = $operation;
             }
         }
@@ -66,21 +84,15 @@ final readonly class AggregateOperationDecorator implements ResourceMetadataColl
         return $primary;
     }
 
+    private static function depth(GetCollection $collection): int
+    {
+        return substr_count(AggregateDeclarations::routeOf($collection), '/');
+    }
+
     /** @param class-string $class */
     private function aggregateOperation(string $class, GetCollection $collection, Aggregatable $attribute): GetCollection
     {
-        $collections = [];
-        $declaration = $this->declarations->resolve($class, $collection, $attribute, function (string $related) use (&$collections): ?GetCollection {
-            if (!\array_key_exists($related, $collections)) {
-                $collections[$related] = null;
-                foreach ($this->inner->create($related) as $resource) {
-                    $operations = $resource->getOperations();
-                    $collections[$related] ??= null === $operations ? null : self::primaryCollection($operations, $related);
-                }
-            }
-
-            return $collections[$related];
-        });
+        $declaration = $this->declarations->resolve($class, $collection, $attribute);
 
         $parameters = new Parameters();
         foreach ($collection->getParameters() ?? [] as $key => $parameter) {

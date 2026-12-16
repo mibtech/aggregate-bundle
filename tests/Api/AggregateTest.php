@@ -6,6 +6,7 @@ use Doctrine\Bundle\DoctrineBundle\Middleware\BacktraceDebugDataHolder;
 use Mibtech\AggregateBundle\Aggregate\AggregateQueryParser;
 use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Customer;
 use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Order;
+use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Product;
 use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Region;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Contracts\Translation\TranslatorInterface;
@@ -93,7 +94,7 @@ final class AggregateTest extends AggregateApiTestCase
 
         $body = self::get(self::PATH.'?groupBy[]=customer');
 
-        self::assertSame(['@id' => '/customers/'.$customer->id, '@type' => 'Customer', 'name' => 'Acme', 'country' => 'MA'], $body['member'][0]['customer']);
+        self::assertSame(['@id' => '/customers/'.$customer->id, '@type' => 'Customer', 'name' => 'Acme', 'country' => 'MA', 'region' => null], $body['member'][0]['customer']);
         self::assertNull($body['member'][1]['customer']);
     }
 
@@ -246,7 +247,7 @@ final class AggregateTest extends AggregateApiTestCase
         }
     }
 
-    public function testAKeyRecordTheScoperLeavesOutIsNamedByItsIriAlone(): void
+    public function testAKeyRecordTheTargetCollectionHidesIsNamedByItsIriAlone(): void
     {
         $hidden = new Customer('Hidden', hidden: true);
         $shown = new Customer('Shown');
@@ -263,7 +264,7 @@ final class AggregateTest extends AggregateApiTestCase
         $body = self::client()->request('GET', '/customers/aggregate?groupBy[]=nom')->toArray(false);
 
         self::assertResponseStatusCodeSame(422);
-        self::assertSame('nom is not a groupBy of customers. Accepted: name, country, region, createdAt.', $body['detail'], 'the identifier, a refused field and a field the policy does not derive stay out');
+        self::assertSame('nom is not a groupBy of customers. Accepted: name, country, region, createdAt, tier.', $body['detail'], 'the identifier, a refused field and a field the policy does not derive stay out');
     }
 
     public function testTheRefusalRendersInEveryLocale(): void
@@ -426,6 +427,91 @@ final class AggregateTest extends AggregateApiTestCase
 
         self::assertSame(['large', 'small', 'unpriced'], array_column(self::get(self::PATH.'?groupBy[]=status&sum[]=amount')['member'], 'status'));
         self::assertSame(['small', 'large', 'unpriced'], array_column(self::get(self::PATH.'?groupBy[]=status&sum[]=amount&order[amount.sum]=asc')['member'], 'status'));
+    }
+
+    public function testAFieldThroughAPathKeepsItsOwnPropertySecurity(): void
+    {
+        $customer = new Customer('Acme', 'MA');
+        $customer->segment = 'gold';
+        $order = new Order($customer);
+        $order->partner = $customer;
+        self::persist($customer, $order);
+
+        foreach (['groupBy[]=customer.segment', 'groupBy[]=partner.country', 'groupBy[]=partner', 'distinct[]=partner.country'] as $query) {
+            $body = self::client()->request('GET', self::PATH.'?'.$query)->toArray(false);
+            self::assertResponseStatusCodeSame(422, $query);
+            $accepted = explode(' (received', (string) preg_replace('/^.*?(Accepted|accepts): /', '', $body['detail']))[0];
+            self::assertStringNotContainsString('segment', $accepted, $query);
+            self::assertStringNotContainsString('partner', $accepted, $query);
+        }
+
+        self::assertSame('gold', self::get(self::PATH.'?groupBy[]=customer.segment', 'admin')['member'][0]['customer.segment']);
+        self::assertSame('MA', self::get(self::PATH.'?groupBy[]=partner.country', 'admin')['member'][0]['partner.country']);
+    }
+
+    public function testAPropertySecurityThatNeedsTheObjectDeniesTheFieldAndSparesTheOtherCalls(): void
+    {
+        self::persist(new Order(status: 'open'));
+
+        self::assertSame(1, self::get(self::PATH.'?groupBy[]=status')['member'][0]['count']);
+        self::client()->request('GET', self::PATH.'?sum[]=discount');
+        self::assertResponseStatusCodeSame(422);
+    }
+
+    public function testARelationKeyIsAnIriWhenTheListDoesNotDeclareItsRefGroup(): void
+    {
+        $north = new Region('North');
+        self::persist($north, new Customer('Acme', region: $north));
+
+        self::assertSame(['/regions/'.$north->id], array_column(self::get('/customers/aggregate?groupBy[]=region')['member'], 'region'));
+    }
+
+    public function testAnEagerToManyAssociationDoesNotMultiplyTheCounts(): void
+    {
+        $kit = new Product('kit');
+        self::persist($kit, new Product('part', $kit), new Product('part', $kit), new Product('part', $kit));
+
+        self::assertSame([['part', 3], ['kit', 1]], array_map(static fn (array $row): array => [$row['category'], $row['count']], self::get('/products/aggregate?groupBy[]=category')['member']));
+    }
+
+    public function testNoItemPerPageStillGivesTheGroupCountAndTheTotals(): void
+    {
+        self::persist(new Order(status: 'a'), new Order(status: 'b'));
+
+        $body = self::get(self::PATH.'?groupBy[]=status&itemsPerPage=0');
+
+        self::assertSame([], $body['member']);
+        self::assertSame(2, $body['totalItems']);
+        self::assertSame(['count' => 2], $body['totals']);
+    }
+
+    public function testAnAverageOfDecimalsIsRoundedOnItsDigitsNotAFloat(): void
+    {
+        self::persist(new Order(status: 'a', amount: '123456789012345678.01'), new Order(status: 'a', amount: '123456789012345678.02'));
+
+        self::assertSame('123456789012345678.02', self::get(self::PATH.'?groupBy[]=status&avg[]=amount')['member'][0]['amount']['avg']);
+    }
+
+    public function testAFieldWithAnotherSerializedNameIsAKeyByItsPropertyName(): void
+    {
+        $customer = new Customer('Acme');
+        $customer->tier = 'gold';
+        self::persist($customer);
+
+        self::assertSame('gold', self::get('/customers/aggregate?groupBy[]=tier')['member'][0]['tier']);
+    }
+
+    public function testADayWindowCountsTheDayATimeBoundStartsOrEndsIn(): void
+    {
+        $client = self::client();
+        foreach (['createdAt[gt]=2026-01-01T10:00:00&createdAt[lte]=2026-02-01', 'createdAt[gte]=2026-01-01&createdAt[lt]=2026-02-01T10:00:00'] as $bounds) {
+            $client->request('GET', '/customers/aggregate?groupBy[]=createdAt&'.$bounds);
+            self::assertResponseStatusCodeSame(422, $bounds);
+        }
+        foreach (['createdAt[gt]=2026-01-01T10:00:00&createdAt[lte]=2026-01-31', 'createdAt[gte]=2026-01-01&createdAt[lt]=2026-02-01'] as $bounds) {
+            $client->request('GET', '/customers/aggregate?groupBy[]=createdAt&'.$bounds);
+            self::assertResponseIsSuccessful($bounds);
+        }
     }
 
     /**

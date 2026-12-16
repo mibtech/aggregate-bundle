@@ -23,7 +23,7 @@ final readonly class ServedFields
             if ($attribute->isIgnored() || ([] !== $groups && [] === array_intersect($attribute->getGroups(), $groups))) {
                 continue;
             }
-            $served[] = $attribute->getSerializedName() ?? $attribute->getName();
+            $served[] = $attribute->getName();
         }
 
         return array_values(array_unique($served));

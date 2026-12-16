@@ -14,6 +14,8 @@ final readonly class AggregateDeclaration
      * @param array<string, GroupKind>                       $groupBy
      * @param array<string, class-string>                    $relationTargets group-by field → related class
      * @param array<string, array{type: string, scale: int}> $measures
+     * @param list<string>                                   $shownByRef      relation keys the list shows in their :ref group, the others as an IRI
+     * @param list<string>                                   $dateTimes       date keys that hold a time of day
      */
     public function __construct(
         public string $entity,
@@ -22,6 +24,8 @@ final readonly class AggregateDeclaration
         public array $relationTargets,
         public array $measures,
         public ?int $dayWindow = null,
+        public array $shownByRef = [],
+        public array $dateTimes = [],
     ) {
     }
 
@@ -42,6 +46,8 @@ final readonly class AggregateDeclaration
             $data['relationTargets'],
             $data['measures'],
             $data['dayWindow'] ?? null,
+            $data['shownByRef'] ?? [],
+            $data['dateTimes'] ?? [],
         );
     }
 
@@ -55,6 +61,8 @@ final readonly class AggregateDeclaration
             'relationTargets' => $this->relationTargets,
             'measures' => $this->measures,
             'dayWindow' => $this->dayWindow,
+            'shownByRef' => $this->shownByRef,
+            'dateTimes' => $this->dateTimes,
         ];
     }
 
@@ -63,13 +71,25 @@ final readonly class AggregateDeclaration
     {
         $kept = static fn (array $byField): array => array_diff_key($byField, array_flip($fields));
 
-        return new self($this->entity, $this->route, $kept($this->groupBy), $kept($this->relationTargets), $kept($this->measures), $this->dayWindow);
+        $listed = static fn (array $list): array => array_values(array_diff($list, $fields));
+
+        return new self($this->entity, $this->route, $kept($this->groupBy), $kept($this->relationTargets), $kept($this->measures), $this->dayWindow, $listed($this->shownByRef), $listed($this->dateTimes));
     }
 
     /** @return list<string> */
     public function groupByFields(): array
     {
         return array_keys($this->groupBy);
+    }
+
+    public function isShownByRef(string $field): bool
+    {
+        return \in_array($field, $this->shownByRef, true);
+    }
+
+    public function holdsTime(string $field): bool
+    {
+        return \in_array($field, $this->dateTimes, true);
     }
 
     public function kindOf(string $field): ?GroupKind

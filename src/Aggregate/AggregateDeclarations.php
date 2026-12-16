@@ -3,6 +3,7 @@
 namespace Mibtech\AggregateBundle\Aggregate;
 
 use ApiPlatform\Doctrine\Orm\Filter\ExistsFilter;
+use ApiPlatform\Metadata\FilterInterface;
 use ApiPlatform\Metadata\GetCollection;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
@@ -13,6 +14,7 @@ use Mibtech\AggregateBundle\Extension\FieldPolicyInterface;
 use Mibtech\AggregateBundle\Extension\GroupByExpanderInterface;
 use Mibtech\AggregateBundle\Extension\RowPreservingFilterInterface;
 use Mibtech\AggregateBundle\Serializer\AggregateRowNormalizer;
+use Psr\Container\ContainerInterface;
 
 /** Refuses a wrong declaration while metadata is built, so it fails the cache warm-up, never a request. */
 final readonly class AggregateDeclarations
@@ -28,6 +30,7 @@ final readonly class AggregateDeclarations
         private ServedFields $served,
         private iterable $policies,
         private iterable $expanders,
+        private ContainerInterface $filters,
     ) {
     }
 
@@ -39,28 +42,40 @@ final readonly class AggregateDeclarations
         return [] === $attributes ? null : $attributes[0]->newInstance();
     }
 
-    /**
-     * @param class-string                           $class
-     * @param \Closure(class-string): ?GetCollection $collectionOf the collection a related class serves its fields through
-     */
-    public function resolve(string $class, GetCollection $collection, Aggregatable $attribute, \Closure $collectionOf): AggregateDeclaration
+    /** @param class-string $class */
+    public function resolve(string $class, GetCollection $collection, Aggregatable $attribute): AggregateDeclaration
     {
         $metadata = $this->metadata($class);
+        if ($metadata->isIdentifierComposite) {
+            throw new \LogicException(\sprintf('%s cannot be aggregated: a composite identifier has no single column to count.', $class));
+        }
         $served = $this->served->of($class, self::groupsOf($collection));
         $refused = $this->refusedFields($class);
         $this->refuseToManyJoins($class, $collection, $metadata);
 
         $groupBy = [];
         $targets = [];
+        $shownByRef = [];
+        $dateTimes = [];
         foreach ($this->expanded($metadata, $attribute->groupBy ?? $this->derivedGroupBy($metadata, $served, $refused)) as $path) {
-            [$owner, $ownerServed, $ownerRefused, $field] = $this->pathEnd($class, $collection, $metadata, $served, $refused, $path, $collectionOf);
+            [$owner, $ownerServed, $ownerRefused, $field] = $this->pathEnd($class, $collection, $metadata, $served, $refused, $path);
             $refuse = static fn (string $why): \LogicException => new \LogicException(\sprintf('%s cannot group by "%s": %s.', $class, $path, $why));
             $groupBy[$path] = $this->groupKind($owner, $ownerServed, $ownerRefused, $field, $refuse);
-            if (GroupKind::Relation === $groupBy[$path]) {
-                $targets[$path] = $owner->getAssociationTargetClass($field);
-                if (str_contains($path, '.') && !$this->mayShowThrough($collection, $targets[$path], $collectionOf)) {
-                    throw $refuse(\sprintf('%s is refused by a field policy, or is read under another security and the list does not declare its :ref group', $targets[$path]));
-                }
+            if (GroupKind::Date === $groupBy[$path] && !\in_array($owner->getFieldMapping($field)->type, ColumnTypes::DATE, true)) {
+                $dateTimes[] = $path;
+            }
+            if (GroupKind::Relation !== $groupBy[$path]) {
+                continue;
+            }
+            $targets[$path] = $owner->getAssociationTargetClass($field);
+            if (str_contains($path, '.') && $this->refusesTarget($targets[$path])) {
+                throw $refuse(\sprintf('a field policy refuses %s through a path', $targets[$path]));
+            }
+            if ($this->metadata($targets[$path])->isIdentifierComposite) {
+                throw $refuse(\sprintf('%s has a composite identifier', $targets[$path]));
+            }
+            if ($this->declaresReference($collection, $targets[$path])) {
+                $shownByRef[] = $path;
             }
         }
 
@@ -69,7 +84,7 @@ final readonly class AggregateDeclarations
             $measures[$field] = $this->measure($class, $metadata, $refused, $field);
         }
 
-        return new AggregateDeclaration($class, self::routeOf($collection), $groupBy, $targets, $measures, $attribute->dayWindow);
+        return new AggregateDeclaration($class, self::routeOf($collection), $groupBy, $targets, $measures, $attribute->dayWindow, $shownByRef, $dateTimes);
     }
 
     public static function routeOf(GetCollection $collection): string
@@ -121,7 +136,7 @@ final readonly class AggregateDeclarations
                 }
                 continue;
             }
-            if ($metadata->hasAssociation($field) && $metadata->isSingleValuedAssociation($field)) {
+            if ($metadata->hasAssociation($field) && $metadata->isSingleValuedAssociation($field) && $metadata->getAssociationMapping($field)->isOwningSide()) {
                 $target = $metadata->getAssociationTargetClass($field);
                 if (!$this->refusesTarget($target) && [] === $this->refusedFields($target)) {
                     $fields[] = $field;
@@ -133,15 +148,16 @@ final readonly class AggregateDeclarations
     }
 
     /**
-     * @param class-string                           $class
-     * @param ClassMetadata<object>                  $metadata
-     * @param list<string>                           $served
-     * @param list<string>                           $refused
-     * @param \Closure(class-string): ?GetCollection $collectionOf
+     * A hop's fields are those of its :ref group on the list: the fields the list itself shows of that record.
+     *
+     * @param class-string          $class
+     * @param ClassMetadata<object> $metadata
+     * @param list<string>          $served
+     * @param list<string>          $refused
      *
      * @return array{ClassMetadata<object>, list<string>, list<string>, string}
      */
-    private function pathEnd(string $class, GetCollection $root, ClassMetadata $metadata, array $served, array $refused, string $path, \Closure $collectionOf): array
+    private function pathEnd(string $class, GetCollection $root, ClassMetadata $metadata, array $served, array $refused, string $path): array
     {
         $hops = explode('.', $path);
         $field = (string) array_pop($hops);
@@ -150,33 +166,16 @@ final readonly class AggregateDeclarations
                 throw new \LogicException(\sprintf('%s cannot read "%s": "%s" is not a to-one relation served and not refused.', $class, $path, $hop));
             }
             $target = $metadata->getAssociationTargetClass($hop);
-            $collection = $collectionOf($target);
             $served = match (true) {
                 $this->refusesTarget($target) => throw new \LogicException(\sprintf('%s cannot read "%s": a field policy refuses %s.', $class, $path, $target)),
-                null !== $collection && $collection->getSecurity() === $root->getSecurity() => $this->served->of($target, self::groupsOf($collection)),
                 $this->declaresReference($root, $target) => $this->served->of($target, [AggregateRowNormalizer::referenceGroup($target)]),
-                default => throw new \LogicException(\sprintf('%s cannot read "%s": %s has no collection under the same security and the list does not declare its :ref group.', $class, $path, $target)),
+                default => throw new \LogicException(\sprintf('%s cannot read "%s": the list does not declare the %s group.', $class, $path, AggregateRowNormalizer::referenceGroup($target))),
             };
             $metadata = $this->metadata($target);
             $refused = $this->refusedFields($target);
         }
 
         return [$metadata, $served, $refused, $field];
-    }
-
-    /**
-     * @param class-string                           $target
-     * @param \Closure(class-string): ?GetCollection $collectionOf
-     */
-    private function mayShowThrough(GetCollection $root, string $target, \Closure $collectionOf): bool
-    {
-        if ($this->refusesTarget($target)) {
-            return false;
-        }
-
-        $collection = $collectionOf($target);
-
-        return (null !== $collection && $collection->getSecurity() === $root->getSecurity()) || $this->declaresReference($root, $target);
     }
 
     /** @param class-string $target */
@@ -259,12 +258,21 @@ final readonly class AggregateDeclarations
      */
     private function refuseToManyJoins(string $class, GetCollection $collection, ClassMetadata $metadata): void
     {
+        $filtered = [];
         foreach ($collection->getParameters() ?? [] as $key => $parameter) {
-            $filter = $parameter->getFilter();
+            $filtered[] = [(string) $key, $parameter->getFilter(), [...($parameter->getProperties() ?? []), ...(null === $parameter->getProperty() ? [] : [$parameter->getProperty()])]];
+        }
+        foreach ($collection->getFilters() ?? [] as $id) {
+            $filter = $this->filters->has($id) ? $this->filters->get($id) : null;
+            if ($filter instanceof FilterInterface) {
+                $filtered[] = [$id, $filter, array_column($filter->getDescription($class), 'property')];
+            }
+        }
+
+        foreach ($filtered as [$key, $filter, $paths]) {
             if (null === $filter || is_a($filter, RowPreservingFilterInterface::class, true)) {
                 continue;
             }
-            $paths = [...($parameter->getProperties() ?? []), ...(null === $parameter->getProperty() ? [] : [$parameter->getProperty()])];
             foreach ($paths as $path) {
                 if (!\is_string($path)) {
                     continue;

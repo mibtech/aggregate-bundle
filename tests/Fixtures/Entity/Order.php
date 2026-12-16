@@ -17,7 +17,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 
 #[ORM\Entity]
 #[ORM\Table(name: 'orders')]
-#[Aggregatable(groupBy: ['status', 'orderedAt', 'customer', 'customer.country'], measures: ['amount', 'quantity', 'rate', 'secret'])]
+#[Aggregatable(groupBy: ['status', 'orderedAt', 'customer', 'customer.country', 'customer.segment', 'partner', 'partner.country'], measures: ['amount', 'quantity', 'rate', 'secret', 'discount'])]
 #[GetCollection(
     security: "is_granted('ROLE_USER')",
     normalizationContext: ['groups' => ['order:read', 'customer:ref', 'region:ref']],
@@ -46,7 +46,7 @@ class Order
         #[ORM\Column(nullable: true)]
         #[Groups(['order:read'])]
         public ?\DateTimeImmutable $orderedAt = null,
-        #[ORM\Column(type: Types::DECIMAL, precision: 12, scale: 2, nullable: true)]
+        #[ORM\Column(type: Types::DECIMAL, precision: 20, scale: 2, nullable: true)]
         #[Groups(['order:read'])]
         public ?string $amount = null,
         #[ORM\Column(nullable: true)]
@@ -67,4 +67,14 @@ class Order
         public bool $archived = false,
     ) {
     }
+
+    #[ORM\ManyToOne]
+    #[Groups(['order:read'])]
+    #[ApiProperty(security: "is_granted('ROLE_ADMIN')")]
+    public ?Customer $partner = null;
+
+    #[ORM\Column(nullable: true)]
+    #[Groups(['order:read'])]
+    #[ApiProperty(security: 'object.discount > 0')]
+    public ?int $discount = null;
 }

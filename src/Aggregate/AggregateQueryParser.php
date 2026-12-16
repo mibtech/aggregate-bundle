@@ -43,7 +43,7 @@ final readonly class AggregateQueryParser
         }
         if (null !== $declaration->dayWindow) {
             foreach (array_keys($intervals, Interval::Day, true) as $field) {
-                $this->refuseALongerDayWindow($operation, $field, $declaration->dayWindow);
+                $this->refuseALongerDayWindow($operation, $field, $declaration->dayWindow, $declaration->holdsTime($field));
             }
         }
 
@@ -65,14 +65,22 @@ final readonly class AggregateQueryParser
         return new AggregateQuery($groupBy, $intervals, array_values($asked), $this->order($operation, $groupBy, array_values($asked)));
     }
 
-    private function refuseALongerDayWindow(Operation $operation, string $field, int $days): void
+    /** On a column with a time of day, `gt` keeps the rest of its day, and `lt` past midnight keeps the start of its day. */
+    private function refuseALongerDayWindow(Operation $operation, string $field, int $days, bool $holdsTime): void
     {
         $bounds = self::raw($operation, $field);
-        $from = self::day($bounds['gte'] ?? null) ?? self::day($bounds['gt'] ?? null)?->modify('+1 day');
-        $to = self::day($bounds['lte'] ?? null) ?? self::day($bounds['lt'] ?? null)?->modify('-1 day');
+        $after = self::day($bounds['gt'] ?? null);
+        $before = self::day($bounds['lt'] ?? null);
+        $from = self::day($bounds['gte'] ?? null) ?? ($holdsTime ? $after : $after?->modify('+1 day'));
+        $to = self::day($bounds['lte'] ?? null) ?? ($holdsTime && !self::isMidnight($bounds['lt'] ?? null) ? $before : $before?->modify('-1 day'));
         if (null === $from || null === $to || $from > $to || $from->diff($to)->days + 1 > $days) {
             $this->refuse('aggregate.interval.day_window', ['field' => $field, 'days' => $days]);
         }
+    }
+
+    private static function isMidnight(mixed $bound): bool
+    {
+        return \is_string($bound) && 1 === preg_match('/^\d{4}-\d{2}-\d{2}(?:[T ]00:00(?::00(?:\.0+)?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/', $bound);
     }
 
     private static function day(mixed $bound): ?\DateTimeImmutable

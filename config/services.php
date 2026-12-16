@@ -5,7 +5,6 @@ use Mibtech\AggregateBundle\Aggregate\AggregateQueryParser;
 use Mibtech\AggregateBundle\Aggregate\ServedFields;
 use Mibtech\AggregateBundle\Extension\FieldPolicyInterface;
 use Mibtech\AggregateBundle\Extension\GroupByExpanderInterface;
-use Mibtech\AggregateBundle\Extension\RelatedRecordScoperInterface;
 use Mibtech\AggregateBundle\Metadata\AggregateOperationDecorator;
 use Mibtech\AggregateBundle\Serializer\AggregatePageNormalizer;
 use Mibtech\AggregateBundle\Serializer\AggregateRowNormalizer;
@@ -27,6 +26,7 @@ return static function (ContainerConfigurator $container): void {
             service(ServedFields::class),
             tagged_iterator(FieldPolicyInterface::TAG),
             tagged_iterator(GroupByExpanderInterface::TAG),
+            service('api_platform.filter_locator'),
         ]);
 
     // Priority 100 puts it outside the factories that build parameters, links and filters.
@@ -43,7 +43,7 @@ return static function (ContainerConfigurator $container): void {
             tagged_iterator('api_platform.doctrine.orm.query_extension.collection'),
             service(AggregateQueryParser::class),
             service('api_platform.pagination'),
-            tagged_iterator(RelatedRecordScoperInterface::TAG),
+            service('api_platform.metadata.resource.metadata_collection_factory'),
             service('api_platform.iri_converter'),
             service('api_platform.metadata.property.metadata_factory'),
             service('api_platform.security.resource_access_checker')->nullOnInvalid(),

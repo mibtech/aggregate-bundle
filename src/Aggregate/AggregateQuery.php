@@ -18,6 +18,12 @@ final readonly class AggregateQuery
     ) {
     }
 
+    /** @return list<string> */
+    public function fields(): array
+    {
+        return array_values(array_unique([...$this->groupBy, ...array_column($this->asked, 1)]));
+    }
+
     public function isGrouped(): bool
     {
         return [] !== $this->groupBy;
