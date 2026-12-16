@@ -9,6 +9,8 @@ use ApiPlatform\Metadata\QueryParameter;
 use ApiPlatform\Metadata\Resource\Factory\ResourceMetadataCollectionFactoryInterface;
 use ApiPlatform\Metadata\Resource\ResourceMetadataCollection;
 use ApiPlatform\OpenApi\Model\Parameter as OpenApiParameter;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\Validator\Constraints\Collection;
 use Symfony\Component\Validator\Constraints\Optional;
@@ -19,6 +21,7 @@ final readonly class QueryParameterDecorator implements ResourceMetadataCollecti
 
     public function __construct(
         private ResourceMetadataCollectionFactoryInterface $inner,
+        private ManagerRegistry $doctrine,
     ) {
     }
 
@@ -31,7 +34,7 @@ final readonly class QueryParameterDecorator implements ResourceMetadataCollecti
             foreach ($operations ?? [] as $name => $operation) {
                 $parameters = $operation->getParameters();
                 if (null !== $parameters) {
-                    $operations->add($name, $operation->withParameters($this->withDefaults($parameters)));
+                    $operations->add($name, $operation->withParameters($this->withDefaults($parameters, $operation->getClass() ?? $resourceClass)));
                 }
             }
         }
@@ -39,7 +42,7 @@ final readonly class QueryParameterDecorator implements ResourceMetadataCollecti
         return $collection;
     }
 
-    private function withDefaults(Parameters $parameters): Parameters
+    private function withDefaults(Parameters $parameters, string $class): Parameters
     {
         $declared = [];
         $open = [];
@@ -67,6 +70,13 @@ final readonly class QueryParameterDecorator implements ResourceMetadataCollecti
                 }
                 if (null === $parameter->getProperty() && 1 === preg_match('/^\w+(\.\w+)+$/', $key)) {
                     $parameter = $parameter->withProperty($key);
+                }
+                if ($filter instanceof IriTreeFilter) {
+                    $entityManager = class_exists($class) ? $this->doctrine->getManagerForClass($class) : null;
+                    if (!$entityManager instanceof EntityManagerInterface || !class_exists($class)) {
+                        throw new \LogicException(\sprintf('IriTreeFilter on "%s": %s is not a Doctrine ORM entity.', $key, $class));
+                    }
+                    $filter->tree($entityManager, $class, $parameter->getProperty() ?? $key);
                 }
                 if (1 === preg_match('/^(\w+)\[(:property|[\w.]+)\]$/', $key, $matches)) {
                     $properties = ':property' === $matches[2] ? $parameter->getProperties() : [$matches[2]];

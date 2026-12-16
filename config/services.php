@@ -9,6 +9,7 @@ use Mibtech\FoundryBundle\Aggregate\Serializer\AggregatePageNormalizer;
 use Mibtech\FoundryBundle\Aggregate\Serializer\AggregateRowNormalizer;
 use Mibtech\FoundryBundle\Aggregate\ServedFields;
 use Mibtech\FoundryBundle\Aggregate\State\AggregateProvider;
+use Mibtech\FoundryBundle\Filter\IriTreeParameterProvider;
 use Mibtech\FoundryBundle\Filter\QueryParameterDecorator;
 use Mibtech\FoundryBundle\Filter\SelfIriFilter;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -55,7 +56,11 @@ return static function (ContainerConfigurator $container): void {
     // Runs before API Platform's parameter factory (1000), which needs `property` set to join a dotted path.
     $services->set(QueryParameterDecorator::class)
         ->decorate('api_platform.metadata.resource.metadata_collection_factory', priority: 1001)
-        ->args([service('.inner')]);
+        ->args([service('.inner'), service('doctrine')]);
+
+    $services->set(IriTreeParameterProvider::class)
+        ->args([service('api_platform.state_provider.parameter.iri_converter'), service('validator')])
+        ->tag('api_platform.parameter_provider', ['key' => IriTreeParameterProvider::class]);
 
     $services->set(SelfIriFilter::class)
         ->args([service('api_platform.iri_converter')])
