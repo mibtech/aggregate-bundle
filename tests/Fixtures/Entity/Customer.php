@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Fixtures\Entity;
+namespace Mibtech\FoundryBundle\Tests\Fixtures\Entity;
 
 use ApiPlatform\Doctrine\Orm\Filter\ComparisonFilter;
 use ApiPlatform\Doctrine\Orm\Filter\ExactFilter;
@@ -11,7 +11,7 @@ use ApiPlatform\Metadata\QueryParameter;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\ORM\Mapping as ORM;
-use Mibtech\AggregateBundle\Attribute\Aggregatable;
+use Mibtech\FoundryBundle\Aggregate\Attribute\Aggregatable;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Serializer\Attribute\SerializedName;
 

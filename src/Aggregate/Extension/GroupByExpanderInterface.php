@@ -1,13 +1,13 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Extension;
+namespace Mibtech\FoundryBundle\Aggregate\Extension;
 
 use Doctrine\ORM\Mapping\ClassMetadata;
 
 /** The keys it adds go through the same checks as the declared ones. */
 interface GroupByExpanderInterface
 {
-    public const string TAG = 'mibtech_aggregate.group_by_expander';
+    public const string TAG = 'mibtech_foundry.aggregate.group_by_expander';
 
     /**
      * @param ClassMetadata<object> $metadata

@@ -1,11 +1,11 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Extension;
+namespace Mibtech\FoundryBundle\Aggregate\Extension;
 
 /** What any one policy refuses is refused. */
 interface FieldPolicyInterface
 {
-    public const string TAG = 'mibtech_aggregate.field_policy';
+    public const string TAG = 'mibtech_foundry.aggregate.field_policy';
 
     /**
      * Fields never a key, a measure or a path hop.

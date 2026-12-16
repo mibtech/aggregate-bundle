@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Aggregate;
+namespace Mibtech\FoundryBundle\Aggregate;
 
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactoryInterface;
 

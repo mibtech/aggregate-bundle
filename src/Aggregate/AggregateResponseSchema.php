@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Aggregate;
+namespace Mibtech\FoundryBundle\Aggregate;
 
 use ApiPlatform\OpenApi\Model\MediaType;
 use ApiPlatform\OpenApi\Model\Response;

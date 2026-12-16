@@ -1,12 +1,12 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Fixtures\Extension;
+namespace Mibtech\FoundryBundle\Tests\Fixtures\Extension;
 
 use ApiPlatform\Doctrine\Orm\Extension\QueryCollectionExtensionInterface;
 use ApiPlatform\Doctrine\Orm\Util\QueryNameGeneratorInterface;
 use ApiPlatform\Metadata\Operation;
 use Doctrine\ORM\QueryBuilder;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Customer;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
 
 final class ExcludeHiddenCustomers implements QueryCollectionExtensionInterface
 {

@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Aggregate;
+namespace Mibtech\FoundryBundle\Aggregate;
 
 use ApiPlatform\State\Pagination\PaginatorInterface;
 use ApiPlatform\State\Pagination\TraversablePaginator;

@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Aggregate;
+namespace Mibtech\FoundryBundle\Aggregate;
 
 use ApiPlatform\Doctrine\Orm\Filter\ExistsFilter;
 use ApiPlatform\Metadata\FilterInterface;
@@ -9,11 +9,11 @@ use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\Persistence\ManagerRegistry;
-use Mibtech\AggregateBundle\Attribute\Aggregatable;
-use Mibtech\AggregateBundle\Extension\FieldPolicyInterface;
-use Mibtech\AggregateBundle\Extension\GroupByExpanderInterface;
-use Mibtech\AggregateBundle\Extension\RowPreservingFilterInterface;
-use Mibtech\AggregateBundle\Serializer\AggregateRowNormalizer;
+use Mibtech\FoundryBundle\Aggregate\Attribute\Aggregatable;
+use Mibtech\FoundryBundle\Aggregate\Extension\FieldPolicyInterface;
+use Mibtech\FoundryBundle\Aggregate\Extension\GroupByExpanderInterface;
+use Mibtech\FoundryBundle\Aggregate\Extension\RowPreservingFilterInterface;
+use Mibtech\FoundryBundle\Aggregate\Serializer\AggregateRowNormalizer;
 use Psr\Container\ContainerInterface;
 
 /** Refuses a wrong declaration while metadata is built, so it fails the cache warm-up, never a request. */

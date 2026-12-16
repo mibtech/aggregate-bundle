@@ -1,14 +1,16 @@
 <?php
 
-use Mibtech\AggregateBundle\Aggregate\AggregateDeclarations;
-use Mibtech\AggregateBundle\Aggregate\AggregateQueryParser;
-use Mibtech\AggregateBundle\Aggregate\ServedFields;
-use Mibtech\AggregateBundle\Extension\FieldPolicyInterface;
-use Mibtech\AggregateBundle\Extension\GroupByExpanderInterface;
-use Mibtech\AggregateBundle\Metadata\AggregateOperationDecorator;
-use Mibtech\AggregateBundle\Serializer\AggregatePageNormalizer;
-use Mibtech\AggregateBundle\Serializer\AggregateRowNormalizer;
-use Mibtech\AggregateBundle\State\AggregateProvider;
+use Mibtech\FoundryBundle\Aggregate\AggregateDeclarations;
+use Mibtech\FoundryBundle\Aggregate\AggregateQueryParser;
+use Mibtech\FoundryBundle\Aggregate\Extension\FieldPolicyInterface;
+use Mibtech\FoundryBundle\Aggregate\Extension\GroupByExpanderInterface;
+use Mibtech\FoundryBundle\Aggregate\Metadata\AggregateOperationDecorator;
+use Mibtech\FoundryBundle\Aggregate\Serializer\AggregatePageNormalizer;
+use Mibtech\FoundryBundle\Aggregate\Serializer\AggregateRowNormalizer;
+use Mibtech\FoundryBundle\Aggregate\ServedFields;
+use Mibtech\FoundryBundle\Aggregate\State\AggregateProvider;
+use Mibtech\FoundryBundle\Filter\QueryParameterDecorator;
+use Mibtech\FoundryBundle\Filter\SelfIriFilter;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
@@ -49,6 +51,15 @@ return static function (ContainerConfigurator $container): void {
             service('api_platform.security.resource_access_checker')->nullOnInvalid(),
         ])
         ->tag('api_platform.state_provider');
+
+    // Runs before API Platform's parameter factory (1000), which needs `property` set to join a dotted path.
+    $services->set(QueryParameterDecorator::class)
+        ->decorate('api_platform.metadata.resource.metadata_collection_factory', priority: 1001)
+        ->args([service('.inner')]);
+
+    $services->set(SelfIriFilter::class)
+        ->args([service('api_platform.iri_converter')])
+        ->tag('api_platform.filter');
 
     $services->set(AggregateRowNormalizer::class)->tag('serializer.normalizer');
     $services->set(AggregatePageNormalizer::class)->tag('serializer.normalizer');

@@ -1,6 +1,6 @@
 <?php
 
-namespace Mibtech\AggregateBundle\State;
+namespace Mibtech\FoundryBundle\Aggregate\State;
 
 use ApiPlatform\Doctrine\Orm\Extension\QueryCollectionExtensionInterface;
 use ApiPlatform\Doctrine\Orm\Extension\QueryResultCollectionExtensionInterface;
@@ -18,17 +18,17 @@ use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\ORM\Query\Expr\Join;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
-use Mibtech\AggregateBundle\Aggregate\AggregateDeclaration;
-use Mibtech\AggregateBundle\Aggregate\AggregateFunction;
-use Mibtech\AggregateBundle\Aggregate\AggregatePage;
-use Mibtech\AggregateBundle\Aggregate\AggregateQuery;
-use Mibtech\AggregateBundle\Aggregate\AggregateQueryParser;
-use Mibtech\AggregateBundle\Aggregate\AggregateRefusedException;
-use Mibtech\AggregateBundle\Aggregate\AggregateRow;
-use Mibtech\AggregateBundle\Aggregate\AggregateValueType;
-use Mibtech\AggregateBundle\Aggregate\DecimalRounding;
-use Mibtech\AggregateBundle\Aggregate\GroupKind;
-use Mibtech\AggregateBundle\Metadata\AggregateOperationDecorator;
+use Mibtech\FoundryBundle\Aggregate\AggregateDeclaration;
+use Mibtech\FoundryBundle\Aggregate\AggregateFunction;
+use Mibtech\FoundryBundle\Aggregate\AggregatePage;
+use Mibtech\FoundryBundle\Aggregate\AggregateQuery;
+use Mibtech\FoundryBundle\Aggregate\AggregateQueryParser;
+use Mibtech\FoundryBundle\Aggregate\AggregateRefusedException;
+use Mibtech\FoundryBundle\Aggregate\AggregateRow;
+use Mibtech\FoundryBundle\Aggregate\AggregateValueType;
+use Mibtech\FoundryBundle\Aggregate\DecimalRounding;
+use Mibtech\FoundryBundle\Aggregate\GroupKind;
+use Mibtech\FoundryBundle\Aggregate\Metadata\AggregateOperationDecorator;
 use Symfony\Component\ExpressionLanguage\SyntaxError;
 
 /** @implements ProviderInterface<AggregatePage> */

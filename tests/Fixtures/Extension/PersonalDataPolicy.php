@@ -1,9 +1,9 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Fixtures\Extension;
+namespace Mibtech\FoundryBundle\Tests\Fixtures\Extension;
 
-use Mibtech\AggregateBundle\Extension\FieldPolicyInterface;
-use Mibtech\AggregateBundle\Tests\Fixtures\Entity\Customer;
+use Mibtech\FoundryBundle\Aggregate\Extension\FieldPolicyInterface;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
 
 final class PersonalDataPolicy implements FieldPolicyInterface
 {

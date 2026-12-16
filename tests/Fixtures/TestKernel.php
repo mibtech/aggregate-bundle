@@ -1,11 +1,11 @@
 <?php
 
-namespace Mibtech\AggregateBundle\Tests\Fixtures;
+namespace Mibtech\FoundryBundle\Tests\Fixtures;
 
 use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Symfony\Bundle\ApiPlatformBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
-use Mibtech\AggregateBundle\MibtechAggregateBundle;
+use Mibtech\FoundryBundle\MibtechFoundryBundle;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -24,7 +24,7 @@ final class TestKernel extends Kernel
         yield new SecurityBundle();
         yield new DoctrineBundle();
         yield new ApiPlatformBundle();
-        yield new MibtechAggregateBundle();
+        yield new MibtechFoundryBundle();
     }
 
     public function getProjectDir(): string
@@ -59,7 +59,7 @@ final class TestKernel extends Kernel
                 'mappings' => ['Fixtures' => [
                     'type' => 'attribute',
                     'dir' => '%kernel.project_dir%/Entity',
-                    'prefix' => 'Mibtech\AggregateBundle\Tests\Fixtures\Entity',
+                    'prefix' => 'Mibtech\FoundryBundle\Tests\Fixtures\Entity',
                 ]],
             ],
         ]);
@@ -74,7 +74,7 @@ final class TestKernel extends Kernel
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set('logger', NullLogger::class);
-        $services->load('Mibtech\AggregateBundle\Tests\Fixtures\Extension\\', __DIR__.'/Extension');
+        $services->load('Mibtech\FoundryBundle\Tests\Fixtures\Extension\\', __DIR__.'/Extension');
         $services->set('test.orders_status_filter', SearchFilter::class)->arg('$properties', ['orders.status' => 'exact'])->tag('api_platform.filter');
     }
 

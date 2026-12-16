@@ -1,6 +1,6 @@
 {
-    "name": "mibtech/aggregate-bundle",
-    "description": "Aggregate endpoints (group by, sums, intervals, totals) for API Platform resources",
+    "name": "mibtech/foundry-bundle",
+    "description": "Foundry's Symfony bundle for API Platform: aggregate endpoints and query filters",
     "type": "symfony-bundle",
     "license": "MIT",
     "keywords": [
@@ -8,6 +8,7 @@
         "symfony",
         "aggregate",
         "group-by",
+        "filter",
         "doctrine"
     ],
     "require": {
@@ -24,6 +25,8 @@
         "symfony/serializer": "^8.1",
         "symfony/string": "^8.1",
         "symfony/translation": "^8.1",
+        "symfony/type-info": "^8.1",
+        "symfony/validator": "^8.1",
         "symfony/yaml": "^8.1"
     },
     "require-dev": {
@@ -40,12 +43,12 @@
     },
     "autoload": {
         "psr-4": {
-            "Mibtech\\AggregateBundle\\": "src/"
+            "Mibtech\\FoundryBundle\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "Mibtech\\AggregateBundle\\Tests\\": "tests/"
+            "Mibtech\\FoundryBundle\\Tests\\": "tests/"
         }
     },
     "config": {
