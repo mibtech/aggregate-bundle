@@ -12,6 +12,7 @@ use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\ORM\Mapping as ORM;
 use Mibtech\FoundryBundle\Aggregate\Attribute\Aggregatable;
+use Mibtech\FoundryBundle\Filter\SearchParameter;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Serializer\Attribute\SerializedName;
 
@@ -20,7 +21,11 @@ use Symfony\Component\Serializer\Attribute\SerializedName;
 #[GetCollection(
     security: "is_granted('ROLE_USER')",
     normalizationContext: ['groups' => ['customer:read']],
-    parameters: ['createdAt' => new QueryParameter(filter: new ComparisonFilter(new ExactFilter()))],
+    parameters: [
+        'createdAt' => new QueryParameter(filter: new ComparisonFilter(new ExactFilter())),
+        'q' => new SearchParameter(['name', 'segment']),
+        'segmentQ' => new SearchParameter(['segment']),
+    ],
 )]
 #[Get(security: "is_granted('ROLE_USER')", normalizationContext: ['groups' => ['customer:read']])]
 class Customer
