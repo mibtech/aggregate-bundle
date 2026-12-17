@@ -140,15 +140,15 @@ final class ConversationApiTest extends FoundryApiTestCase
 
     public function testTheChatNeitherListsNorReadsTheChatItself(): void
     {
-        $this->answered($this->ana, 'How many?');
+        [$conversation] = $this->answered($this->ana, 'How many?');
         $identity = self::getContainer()->get(ChatIdentityInterface::class);
         \assert($identity instanceof ChatIdentityInterface);
         $identity->actAsChat($this->ana);
         $toolbox = self::getContainer()->get(Toolbox::class);
         \assert($toolbox instanceof Toolbox);
 
-        self::assertStringNotContainsString('conversation', $toolbox->call('list_resources', [])->text);
-        self::assertSame('unknown_resource', $toolbox->call('query_collection', ['resource' => 'conversations'])->meta['declined']['reason'] ?? null);
+        self::assertStringNotContainsString('conversation', $toolbox->call('list_resources', [], $conversation)->text);
+        self::assertSame('unknown_resource', $toolbox->call('query_collection', ['resource' => 'conversations'], $conversation)->meta['declined']['reason'] ?? null);
     }
 
     /** @return array{Conversation, ConversationMessage, ConversationMessage} */

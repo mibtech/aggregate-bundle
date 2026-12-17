@@ -22,7 +22,7 @@ final class ConfigurationTest extends TestCase
         self::assertSame([8000, 32000, 40000, 3, 180, 30], [$chat['max_message_chars'], $chat['max_output_tokens'], $chat['context_threshold'], $chat['verbatim_turns'], $chat['retention_days'], $chat['purge_days']]);
         self::assertSame(['per_person_month' => 5_000_000, 'per_month' => 5_000_000, 'cost_weights' => ['input' => 1.0, 'cache_write' => 1.25, 'cache_read' => 0.1, 'output' => 5.0]], $chat['budget']);
         self::assertSame(['transport' => 'chat', 'statement_timeout_ms' => null], $chat['worker']);
-        self::assertSame(['reading_bound' => 1000], $chat['tools']);
+        self::assertSame(['reading_bound' => 1000, 'proposal_ttl' => 600, 'writes_enabled' => true], $chat['tools']);
         self::assertSame('%env(default::FOUNDRY_PSEUDONYM_KEY)%', self::process([])['pseudonym_key']);
 
         $doctrine = self::prepend([]);
@@ -49,6 +49,13 @@ final class ConfigurationTest extends TestCase
         $this->expectException(InvalidConfigurationException::class);
         $this->expectExceptionMessage('reading_bound');
         self::process(['chat' => ['tools' => ['reading_bound' => 0]]]);
+    }
+
+    public function testAProposalLivesAtLeastOneSecond(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('proposal_ttl');
+        self::process(['chat' => ['tools' => ['proposal_ttl' => 0]]]);
     }
 
     public function testAnEnabledChatServesItsResourcesAndSendsItsAnswersToTheWorkerTransport(): void

@@ -110,12 +110,17 @@ final readonly class ChatStream
         $prior = $this->priorOf($turn);
         $toolbox = new ChatToolbox(
             $this->toolbox,
+            $turn->conversation,
             $stop,
             $this->requestStack,
             $turn->requestLocale,
             $turn->clientTools,
             function (ToolCall $call, ToolStep $step, ?ChatToolResult $result) use ($stream, $turn): void {
                 $stream->toolActivity($call->getId(), $call->getName(), self::resourceOf($call), $this->toolLabel($call->getName(), $turn->locale), $step, null === $result ? null : ToolRead::of($call->getName(), $result));
+                $card = $result?->meta[ChatToolResult::PROPOSAL_META] ?? null;
+                if (\is_array($card)) {
+                    $stream->proposal($card);
+                }
             },
             static function (ToolCall $call, \stdClass $input) use ($stream): void {
                 $stream->clientToolCall($call->getId(), $call->getName(), $input);

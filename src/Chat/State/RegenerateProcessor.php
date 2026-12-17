@@ -15,6 +15,7 @@ use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageRole;
 use Mibtech\FoundryBundle\Chat\NotRegenerable;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationRepository;
 use Mibtech\FoundryBundle\Chat\ShownThread;
+use Mibtech\FoundryBundle\Chat\Write\ChatProposals;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -27,6 +28,7 @@ final readonly class RegenerateProcessor implements ProcessorInterface
     public function __construct(
         private AnswerLauncher $launcher,
         private ContextBuilder $contextBuilder,
+        private ChatProposals $proposals,
         private ConversationLock $lock,
         private ShownThread $thread,
         private ConversationRepository $conversations,
@@ -69,7 +71,7 @@ final readonly class RegenerateProcessor implements ProcessorInterface
         } else {
             $asked = ConversationMessage::fromPerson($conversation, $text, null, $messageContext, $now);
             $asked->replacing($question);
-            $asked->sentToModelAs($this->contextBuilder->modelText($text, $messageContext));
+            $asked->sentToModelAs($this->contextBuilder->modelText($text, $messageContext, $this->proposals->outcomesOf($conversation)));
             $this->em->persist($asked);
             $answer = ConversationMessage::answerTo($conversation, $now);
         }

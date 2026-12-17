@@ -24,7 +24,7 @@ final class ChatTurnTest extends ChatServerTestCase
     {
         parent::setUp();
         $this->lina = new Contact('Lina', 'lina@example.com', '+212600000000');
-        self::persist(new User(self::ANA), $this->lina);
+        self::persist(new User(self::ANA, ['ROLE_USER', 'ROLE_TICKETS']), $this->lina);
     }
 
     public function testATurnStreamsTheUiMessageStreamFromTheWorkerAndKeepsTheAnswer(): void
@@ -69,6 +69,29 @@ final class ChatTurnTest extends ChatServerTestCase
         self::assertStringContainsString($pseudonym, $stored);
         self::assertStringNotContainsString('lina@example.com', $stored);
         self::assertSame([['tool' => 'get_item', 'resource' => 'contacts', 'url' => '/contacts/'.$this->lina->id]], $this->read('/conversation_messages/'.$answerId)['reads']);
+    }
+
+    public function testAProposalStreamsAsACardThatOnlyThePersonApplies(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('propose Printer jam'))->read()));
+
+        $cards = array_values(array_filter($parts, static fn (array $part): bool => 'data-proposal' === $part['type']));
+        self::assertCount(1, $cards);
+        [$card] = $cards;
+        self::assertSame($card['id'], $card['data']['proposal']);
+        self::assertSame(['tickets.create', 'create', null, 'pending', null], [$card['data']['operation'], $card['data']['kind'], $card['data']['target'], $card['data']['status'], $card['data']['outcome']]);
+        self::assertSame('Printer jam', $card['data']['preview']['after']['title']);
+        self::assertNotFalse(\DateTimeImmutable::createFromFormat(\DATE_ATOM, $card['data']['expiresAt']));
+        self::assertSame(['status' => 'complete'], end($parts)['messageMetadata']);
+        self::assertSame(0, (int) self::em()->getConnection()->fetchOne('SELECT count(*) FROM ticket'), 'the model proposes, it never writes');
+
+        $answer = $parts[0]['messageMetadata']['message'];
+        $stored = array_values(array_filter($this->read($answer)['parts'], static fn (array $part): bool => 'data-proposal' === $part['type']));
+        self::assertSame([$card], $stored, 'the stored answer shows the card as streamed');
+
+        $applied = $this->request('POST', $answer.'/apply', self::ANA, ['proposal' => $card['id']], ['Accept' => 'application/ld+json'])->toArray();
+        self::assertSame('applied', $applied['data']['status']);
+        self::assertSame(['Printer jam', self::ANA], self::em()->getConnection()->fetchNumeric('SELECT title, opened_by FROM ticket'));
     }
 
     public function testAFollowerResumesAfterTheLastEventIdItSaw(): void

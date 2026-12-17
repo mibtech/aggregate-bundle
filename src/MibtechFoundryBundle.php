@@ -12,8 +12,10 @@ use Mibtech\FoundryBundle\Aggregate\Extension\GroupByExpanderInterface;
 use Mibtech\FoundryBundle\Chat\ChatSettings;
 use Mibtech\FoundryBundle\Chat\ChatSpend;
 use Mibtech\FoundryBundle\Chat\CostWeights;
+use Mibtech\FoundryBundle\Chat\Extension\WriteExclusionProviderInterface;
 use Mibtech\FoundryBundle\Chat\Message\WriteAnswer;
 use Mibtech\FoundryBundle\Chat\MeteredPlatform;
+use Mibtech\FoundryBundle\Chat\Tool\ProposeTool;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -104,6 +106,8 @@ final class MibtechFoundryBundle extends AbstractBundle
                             ->addDefaultsIfNotSet()
                             ->children()
                                 ->integerNode('reading_bound')->info('The most records or groups one tool result serves; above it, the result is cut and says so.')->defaultValue(1000)->min(1)->end()
+                                ->integerNode('proposal_ttl')->info('Seconds a proposed write waits for the person to apply it.')->defaultValue(600)->min(1)->end()
+                                ->booleanNode('writes_enabled')->info('Off, the chat proposes no write and no proposal is applied.')->defaultTrue()->end()
                             ->end()
                         ->end()
                     ->end()
@@ -155,7 +159,7 @@ final class MibtechFoundryBundle extends AbstractBundle
         $configurator->import('../config/services.php');
         $configurator->parameters()->set('mibtech_foundry.pseudonym_key', $config['pseudonym_key']);
 
-        foreach ([FieldPolicyInterface::class, GroupByExpanderInterface::class] as $extensionPoint) {
+        foreach ([FieldPolicyInterface::class, GroupByExpanderInterface::class, WriteExclusionProviderInterface::class] as $extensionPoint) {
             $container->registerForAutoconfiguration($extensionPoint)->addTag($extensionPoint::TAG);
         }
 
@@ -164,7 +168,12 @@ final class MibtechFoundryBundle extends AbstractBundle
             $configurator->import('../config/chat.php');
             $configurator->parameters()
                 ->set('mibtech_foundry.chat.access_expression', $chat['access_expression'])
-                ->set('mibtech_foundry.chat.tools.reading_bound', $chat['tools']['reading_bound']);
+                ->set('mibtech_foundry.chat.tools.reading_bound', $chat['tools']['reading_bound'])
+                ->set('mibtech_foundry.chat.tools.proposal_ttl', $chat['tools']['proposal_ttl'])
+                ->set('mibtech_foundry.chat.tools.writes_enabled', $chat['tools']['writes_enabled']);
+            if (!$chat['tools']['writes_enabled']) {
+                $container->removeDefinition(ProposeTool::class);
+            }
             $weights = $chat['budget']['cost_weights'];
             $configurator->services()->set(ChatSettings::class)->args([
                 $chat['model'],

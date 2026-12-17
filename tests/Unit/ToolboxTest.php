@@ -3,6 +3,7 @@
 namespace Mibtech\FoundryBundle\Tests\Unit;
 
 use Mibtech\FoundryBundle\Chat\ChatIdentity;
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Tool\Toolbox;
 use Mibtech\FoundryBundle\Chat\Tool\ToolError;
 use Mibtech\FoundryBundle\Chat\Tool\ToolInterface;
@@ -27,7 +28,8 @@ final class ToolboxTest extends TestCase
         };
         $tokens = new TokenStorage();
         $identity = new ChatIdentity($tokens);
-        $identity->actAsChat(new InMemoryUser('user', null, ['ROLE_USER']));
+        $person = new InMemoryUser('user', null, ['ROLE_USER']);
+        $identity->actAsChat($person);
         $toolbox = new Toolbox([new class implements ToolInterface {
             public function name(): string
             {
@@ -44,13 +46,13 @@ final class ToolboxTest extends TestCase
                 return ['type' => 'object', 'properties' => [], 'additionalProperties' => false];
             }
 
-            public function call(array $arguments): ToolResult
+            public function call(array $arguments, Conversation $conversation): ToolResult
             {
                 throw new \RuntimeException('password=hunter2');
             }
         }], $tokens, $identity, new ToolError(), $logger);
 
-        $result = $toolbox->call('broken', []);
+        $result = $toolbox->call('broken', [], new Conversation($person, new \DateTimeImmutable()));
 
         self::assertTrue($result->isError);
         self::assertSame('internal', $result->meta['declined']['reason']);

@@ -9,6 +9,8 @@ final readonly class ToolResult
 
     public const string DECLINED_META = 'declined';
 
+    public const string PROPOSAL_META = 'proposal';
+
     /**
      * @param array<string, mixed>|null $structured
      * @param array<string, mixed>      $meta
@@ -36,6 +38,17 @@ final readonly class ToolResult
     public static function read(array $structured, string $resource, string $url): self
     {
         return new self(self::text($structured), false, $structured, [self::READ_META => ['resource' => $resource, 'url' => $url]]);
+    }
+
+    /**
+     * A proposed write, which carries in its metadata the card the chat's page shows for the person to apply.
+     *
+     * @param array<string, mixed> $structured
+     * @param array<string, mixed> $card
+     */
+    public static function proposed(array $structured, array $card): self
+    {
+        return new self(self::text($structured), false, $structured, [self::PROPOSAL_META => $card]);
     }
 
     /** @param array<string, string> $context */

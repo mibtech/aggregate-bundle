@@ -3,6 +3,7 @@
 namespace Mibtech\FoundryBundle\Chat\Tool;
 
 use Mibtech\FoundryBundle\Aggregate\AggregateFunction;
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 
 /** Runs on the list's own aggregate endpoint, so the aggregate's field checks apply to the chat as to anyone. */
 final readonly class AggregateTool implements ToolInterface
@@ -60,7 +61,7 @@ final readonly class AggregateTool implements ToolInterface
         ];
     }
 
-    public function call(array $arguments): ToolResult
+    public function call(array $arguments, Conversation $conversation): ToolResult
     {
         $resource = \is_string($arguments['resource'] ?? null) ? $arguments['resource'] : '';
         $collection = $this->catalog->collectionOperation($resource);

@@ -58,6 +58,7 @@ final class ScriptedPlatform implements PlatformInterface
             'hello' => self::stream(['Hello', ' there.']),
             'read' => new ToolCallResult([new ToolCall('call_read', 'get_item', ['iri' => $argument])]),
             'filter' => new ToolCallResult([new ToolCall('call_filter', 'query_collection', ['resource' => 'contacts', 'params' => ['email' => $argument]])]),
+            'propose' => new ToolCallResult([new ToolCall('call_propose', 'propose', ['resource' => 'tickets', 'operation' => 'create', 'payload' => ['title' => $argument]])]),
             'pick' => new ToolCallResult([new ToolCall('call_pick', 'pick_color', ['palette' => []])]),
             'slow' => self::stream(array_map(static fn (int $i): string => "w$i ", range(1, 40)), pauseMicroseconds: 100_000),
             'cut' => $last instanceof UserMessage && ChatStream::GO_ON === $last->asText()

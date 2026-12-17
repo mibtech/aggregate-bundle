@@ -2,6 +2,8 @@
 
 namespace Mibtech\FoundryBundle\Chat\Tool;
 
+use Doctrine\ORM\EntityManagerInterface;
+use Mibtech\FoundryBundle\Chat\Write\DryRun;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Response;
@@ -35,13 +37,58 @@ final readonly class SubRequestReader
         private HttpKernelInterface $httpKernel,
         private RequestStack $requestStack,
         private TranslatorInterface $translator,
+        private EntityManagerInterface $em,
     ) {
     }
 
     /** @param array<string, mixed> $params */
     public function get(string $path, array $params = []): Response
     {
-        $subRequest = Request::create([] === $params ? $path : $path.'?'.http_build_query($params));
+        return $this->handle(Request::create([] === $params ? $path : $path.'?'.http_build_query($params)));
+    }
+
+    /**
+     * The write travels the operation's own route. A dry run stops before the operation's processor,
+     * and whatever else it wrote is rolled back: the route populated managed entities in place,
+     * accepted or refused, and a later flush would write them.
+     *
+     * @param array<string, mixed> $body
+     */
+    public function write(string $method, string $path, array $body, bool $dryRun = false): Response
+    {
+        $subRequest = Request::create($path, $method, content: json_encode([] === $body ? new \stdClass() : $body, \JSON_THROW_ON_ERROR));
+        $subRequest->headers->set('Content-Type', 'PATCH' === $method ? 'application/merge-patch+json' : 'application/ld+json');
+        if (!$dryRun) {
+            return $this->handle($subRequest);
+        }
+
+        $subRequest->attributes->set(DryRun::ATTRIBUTE, true);
+        $connection = $this->em->getConnection();
+        $connection->beginTransaction();
+        try {
+            return $this->handle($subRequest);
+        } finally {
+            $connection->rollBack();
+            $this->em->clear();
+        }
+    }
+
+    /** @return list<array{propertyPath: string, message: string}>|null the 422 violations, as the API words them */
+    public function violations(Response $response): ?array
+    {
+        $violations = Response::HTTP_UNPROCESSABLE_ENTITY === $response->getStatusCode() ? ($this->body($response)['violations'] ?? null) : null;
+        if (!\is_array($violations)) {
+            return null;
+        }
+
+        return array_values(array_map(
+            static fn (array $violation): array => ['propertyPath' => (string) ($violation['propertyPath'] ?? ''), 'message' => (string) ($violation['message'] ?? '')],
+            array_filter($violations, \is_array(...)),
+        ));
+    }
+
+    private function handle(Request $subRequest): Response
+    {
         $subRequest->headers->set('Accept', 'application/ld+json');
 
         $current = $this->requestStack->getCurrentRequest();

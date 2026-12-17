@@ -53,13 +53,20 @@ final class ChatStorageTest extends FoundryApiTestCase
             $columns[$column->getObjectName()->toString()] = [Types::class => $column->getType()::class, 'notNull' => $column->getNotnull()];
         }
         self::assertSame(
-            ['id', 'reference', 'user_id', 'operation', 'target', 'payload', 'fingerprint', 'status', 'outcome', 'created_at', 'expires_at'],
+            ['id', 'reference', 'user_id', 'conversation_id', 'operation', 'target', 'payload', 'fingerprint', 'status', 'outcome', 'created_at', 'expires_at'],
             array_keys($columns),
         );
         self::assertFalse($columns['target']['notNull']);
         self::assertTrue($columns['payload']['notNull']);
         self::assertSame($schema->getTable('app_user')->getColumn('id')->getType()::class, $columns['user_id'][Types::class], 'user_id follows the user identifier');
         self::assertTrue($table->getColumn('id')->getAutoincrement());
+        [$foreignKey] = array_values($table->getForeignKeys());
+        self::assertSame(['conversation', ['conversation_id'], ['id'], 'CASCADE'], [
+            $foreignKey->getReferencedTableName()->toString(),
+            array_map(static fn ($name): string => $name->toString(), $foreignKey->getReferencingColumnNames()),
+            array_map(static fn ($name): string => $name->toString(), $foreignKey->getReferencedColumnNames()),
+            $foreignKey->getOnDeleteAction()->value,
+        ], 'a proposal is erased with its conversation');
 
         $indexes = [];
         foreach ($table->getIndexes() as $index) {
@@ -67,6 +74,7 @@ final class ChatStorageTest extends FoundryApiTestCase
         }
         self::assertSame([IndexType::UNIQUE, ['reference']], $indexes['uniq_write_proposal_reference']);
         self::assertSame([IndexType::REGULAR, ['expires_at']], $indexes['idx_write_proposal_expires_at']);
+        self::assertSame([IndexType::REGULAR, ['conversation_id']], $indexes['idx_write_proposal_conversation_id']);
         self::assertEquals([UnqualifiedName::unquoted('id')], $table->getPrimaryKeyConstraint()?->getColumnNames());
 
         self::assertSame(0, (int) self::em()->getConnection()->fetchOne('SELECT count(*) FROM write_proposal'), 'the table exists in the database');
