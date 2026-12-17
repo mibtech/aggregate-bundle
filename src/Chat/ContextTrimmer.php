@@ -114,7 +114,7 @@ final readonly class ContextTrimmer
         $chars = 0;
         foreach ($this->turnRecord->messages($message->getTurnRecord() ?? []) as $replayed) {
             foreach (\is_array($replayed['content']) ? $replayed['content'] : [] as $block) {
-                if ('tool_result' === ($block['type'] ?? null)) {
+                if (\in_array($block['type'] ?? null, ContextBuilder::CLEARABLE_RESULTS, true)) {
                     $chars += \strlen(\is_string($block['content'] ?? null) ? $block['content'] : (string) json_encode($block['content'] ?? null));
                 }
             }

@@ -2,7 +2,6 @@
 
 namespace Mibtech\FoundryBundle\Tests\Fixtures;
 
-use Anthropic\Client;
 use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Symfony\Bundle\ApiPlatformBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
@@ -92,6 +91,7 @@ final class TestKernel extends Kernel implements CompilerPassInterface
             'model' => ScriptedAnthropic::CHAT_MODEL,
             'title_model' => ScriptedAnthropic::TITLE_MODEL,
             'web_search' => true,
+            'web_fetch' => true,
             'budget' => ['per_person_month' => 100_000],
             'worker' => ['transport' => 'chat', 'statement_timeout_ms' => 25_000],
             'tools' => ['reading_bound' => 3, 'writes_enabled' => self::WRITES_OFF !== $this->environment],
@@ -117,7 +117,7 @@ final class TestKernel extends Kernel implements CompilerPassInterface
 
     public function process(ContainerBuilder $container): void
     {
-        $container->getDefinition(Client::class)
+        $container->getDefinition('mibtech_foundry.chat.anthropic_client')
             ->setArgument('$apiKey', 'test-key')
             ->setArgument('$requestOptions', ['maxRetries' => 0, 'transporter' => new Reference(ScriptedAnthropic::class)]);
     }

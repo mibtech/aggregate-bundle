@@ -72,6 +72,7 @@ final readonly class Claude
 
     /**
      * @throws ChatBudgetExhausted
+     * @throws AnswerCut
      */
     public function complete(string $model, string $system, string $text, int $maxTokens): string
     {
@@ -83,6 +84,9 @@ final readonly class Claude
             system: $system,
         );
         $this->spend->meter($message);
+        if ('max_tokens' === $message->stopReason) {
+            throw new AnswerCut($message->stopReason, 'The call was cut at the output limit.');
+        }
 
         $written = '';
         foreach ($message->content as $block) {
@@ -99,12 +103,18 @@ final readonly class Claude
         return min($asked, $this->settings->maxOutputTokens, $this->spend->remaining());
     }
 
-    /** @return list<array{type: string, name: string}> */
+    /** @return list<array<string, mixed>> */
     private function serverTools(): array
     {
         return [
-            ...($this->settings->webSearch ? [['type' => 'web_search_20260209', 'name' => 'web_search']] : []),
-            ...($this->settings->webFetch ? [['type' => 'web_fetch_20260209', 'name' => 'web_fetch']] : []),
+            ...($this->settings->webSearch ? [['type' => 'web_search_20260209', 'name' => 'web_search', 'max_uses' => $this->settings->webMaxUses]] : []),
+            ...($this->settings->webFetch ? [[
+                'type' => 'web_fetch_20260209',
+                'name' => 'web_fetch',
+                'max_uses' => $this->settings->webMaxUses,
+                // The chat's tools return data that other people wrote: an address in it must not lead the model to send that data out.
+                'url_sources' => ['client_tool_results' => ['type' => 'none']],
+            ]] : []),
         ];
     }
 

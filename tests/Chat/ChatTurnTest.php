@@ -2,6 +2,7 @@
 
 namespace Mibtech\FoundryBundle\Tests\Chat;
 
+use Mibtech\FoundryBundle\Chat\ChatStream;
 use Mibtech\FoundryBundle\Sensitivity\PseudonymService;
 use Mibtech\FoundryBundle\Tests\Fixtures\Chat\ScriptedAnthropic;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Contact;
@@ -274,6 +275,52 @@ final class ChatTurnTest extends ChatServerTestCase
         ], $sources);
         self::assertSame('Found.', self::text($parts));
         self::assertSame($sources, array_values(array_filter($this->read($parts[0]['messageMetadata']['message'])['parts'], static fn (array $part): bool => 'source-url' === $part['type'])), 'the answer keeps its sources');
+    }
+
+    public function testAClearedWebSearchGoesBackAsAnErrorWithoutItsPages(): void
+    {
+        $answer = (int) basename(SseReader::parts($this->reader($this->send('search opening hours'))->read())[0]['messageMetadata']['message']);
+        $conversation = (int) self::em()->getConnection()->fetchOne('SELECT conversation_id FROM conversation_message WHERE id = ?', [$answer]);
+        self::em()->getConnection()->executeStatement('UPDATE conversation SET cleared_up_to_message_id = ? WHERE id = ?', [$answer, $conversation]);
+
+        $next = self::visible(SseReader::parts($this->reader($this->request('POST', '/conversation_messages', self::ANA, [
+            'conversation' => '/conversations/'.$conversation,
+            'clientReference' => uniqid('ref-', true),
+            'text' => 'cleared',
+            'context' => ['locale' => 'en', 'timezone' => 'UTC'],
+        ]))->read()));
+        self::assertSame('cleared', self::text($next));
+    }
+
+    public function testAGoOnIsNotKeptInTheTurnAndTheCutTextJoinsItsContinuation(): void
+    {
+        $answer = (int) basename(SseReader::parts($this->reader($this->send('cut'))->read())[0]['messageMetadata']['message']);
+
+        $record = json_decode((string) self::em()->getConnection()->fetchOne('SELECT turn_record FROM conversation_message WHERE id = ?', [$answer]), true);
+        self::assertSame([['role' => 'assistant', 'content' => '[{"type":"text","text":"The start and the end."}]']], $record);
+    }
+
+    public function testServerToolPausesAreCapped(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('paused'))->read()));
+
+        self::assertSame(['status' => 'failed', 'errorCode' => 'chat.truncated'], array_intersect_key(end($parts)['messageMetadata'], ['status' => 0, 'errorCode' => 0]));
+        self::assertCount(ChatStream::MAX_PAUSES + 1, array_keys(array_column($parts, 'type'), 'start-step'));
+    }
+
+    public function testAnAnswerAwaitingTheClientFromBeforeTheSdkCannotResume(): void
+    {
+        $start = self::visible(SseReader::parts($this->reader($this->send('pick', clientTools: [self::PICK_COLOR]))->read()))[0]['messageMetadata'];
+        self::em()->getConnection()->executeStatement('UPDATE conversation_message SET turn_record = ? WHERE id = ?', [json_encode([['id' => 'x', 'type' => 'Symfony\AI\Platform\Message\AssistantMessage', 'content' => '']]), (int) basename($start['message'])]);
+
+        $resumed = self::visible(SseReader::parts($this->reader($this->request('POST', '/conversation_messages', self::ANA, [
+            'conversation' => $start['conversation'],
+            'context' => ['locale' => 'en', 'timezone' => 'UTC'],
+            'clientTools' => [self::PICK_COLOR],
+            'toolOutputs' => [['toolCallId' => 'call_pick', 'output' => ['colour' => 'teal']]],
+        ]))->read()));
+
+        self::assertSame(['status' => 'failed', 'errorCode' => 'chat.not_resumable'], array_intersect_key(end($resumed)['messageMetadata'], ['status' => 0, 'errorCode' => 0]));
     }
 
     /** @param list<array<string, mixed>> $clientTools */

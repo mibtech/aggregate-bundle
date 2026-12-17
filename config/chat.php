@@ -186,7 +186,7 @@ return static function (ContainerConfigurator $container): void {
         ->args([tagged_iterator(ToolInterface::TAG), service('security.token_storage'), service(ChatIdentityInterface::class), service(ToolError::class), service('logger')]);
 
     // The chat retries a call itself, only while nothing of the answer has streamed.
-    $services->set(Client::class)
+    $services->set('mibtech_foundry.chat.anthropic_client', Client::class)
         ->args(['$apiKey' => env('ANTHROPIC_API_KEY'), '$requestOptions' => ['maxRetries' => 0]]);
 
     $services->set(ChatAccessVoter::class)
@@ -210,7 +210,7 @@ return static function (ContainerConfigurator $container): void {
     $services->set(TurnRecord::class);
 
     $services->set(Claude::class)
-        ->args([service(Client::class), service(ChatSpend::class), service(ChatSettings::class)]);
+        ->args([service('mibtech_foundry.chat.anthropic_client'), service(ChatSpend::class), service(ChatSettings::class)]);
 
     $services->set(ContextBuilder::class)
         ->args([service(TurnRecord::class), service(ChatSettings::class), service('clock')]);

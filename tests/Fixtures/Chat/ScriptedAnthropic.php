@@ -21,6 +21,12 @@ final class ScriptedAnthropic implements ClientInterface
 
     public const string TITLE = 'Scripted title';
 
+    /** The web tools as the chat must declare them: few uses, and no address taken from what the chat's own tools read. */
+    private const array WEB_TOOLS = [
+        ['type' => 'web_search_20260209', 'name' => 'web_search', 'max_uses' => 5],
+        ['type' => 'web_fetch_20260209', 'name' => 'web_fetch', 'max_uses' => 5, 'url_sources' => ['client_tool_results' => ['type' => 'none']]],
+    ];
+
     private static int $busyCalls = 0;
 
     public function sendRequest(RequestInterface $request): ResponseInterface
@@ -72,7 +78,7 @@ final class ScriptedAnthropic implements ClientInterface
             'pick' => self::stream($body, [['tool', 'call_pick', 'pick_color', ['palette' => new \stdClass()]]], 'tool_use'),
             'signed' => self::stream($body, [['thinking', 'Listing.'], ['tool', 'call_signed', 'query_collection', ['resource' => 'contacts', 'params' => new \stdClass()]]], 'tool_use'),
             'replayed' => self::stream($body, [['text', self::sentBackUnchanged($raw) ? 'kept' : 'lost']]),
-            'search' => \in_array(['type' => 'web_search_20260209', 'name' => 'web_search'], $body['tools'] ?? [], true)
+            'search' => self::WEB_TOOLS === \array_slice($body['tools'] ?? [], -2)
                 ? self::stream($body, [
                     ['block', ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => $argument]]],
                     ['block', ['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => [
@@ -82,6 +88,8 @@ final class ScriptedAnthropic implements ClientInterface
                     ['text', 'Found.'],
                 ])
                 : self::stream($body, [['text', 'No web search.']]),
+            'cleared' => self::stream($body, [['text', str_contains($raw, '"content":{"type":"web_search_tool_result_error","error_code":"unavailable"}') && !str_contains($raw, 'example.com/a') ? 'cleared' : 'kept']]),
+            'paused' => self::stream($body, [['text', 'Searching. ']], 'pause_turn'),
             'slow' => self::stream($body, array_map(static fn (int $i): array => ['text', "w$i "], range(1, 40)), pauseMicroseconds: 100_000),
             'cut' => ['role' => 'user', 'content' => ChatStream::GO_ON] === $last
                 ? self::stream($body, [['text', ' and the end.']])
@@ -191,7 +199,7 @@ final class ScriptedAnthropic implements ClientInterface
             $events[] = ['message_stop', []];
         }
 
-        return new Response(200, ['Content-Type' => 'text/event-stream', 'retry-after' => '0'], new ScriptedBody((static function () use ($events): \Generator {
+        return new Response(200, ['Content-Type' => 'text/event-stream'], new ScriptedBody((static function () use ($events): \Generator {
             foreach ($events as $event) {
                 usleep($event[2] ?? 0);
                 yield 'event: '.$event[0]."\ndata: ".json_encode(['type' => $event[0], ...$event[1]], \JSON_THROW_ON_ERROR)."\n\n";

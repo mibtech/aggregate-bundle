@@ -52,10 +52,11 @@ final class TurnRecord
     private static function arrays(mixed $value): mixed
     {
         if ($value instanceof \stdClass) {
-            $value = (array) $value;
-            if ([] === $value) {
-                return new \stdClass();
+            $properties = (array) $value;
+            if ([] === $properties || array_is_list($properties)) {
+                return $value;
             }
+            $value = $properties;
         }
 
         return \is_array($value) ? array_map(self::arrays(...), $value) : $value;

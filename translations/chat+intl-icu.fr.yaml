@@ -6,6 +6,7 @@ worker_lost: 'La réponse a été interrompue sur le serveur. Reposez la questio
 truncated: 'La réponse a été coupée car elle était trop longue. Demandez-en moins à la fois.'
 refused: 'Cette demande ne peut pas recevoir de réponse.'
 context_exceeded: 'Cette conversation est trop longue pour continuer. Commencez-en une nouvelle.'
+not_resumable: 'Cette réponse ne peut plus continuer : elle a commencé avant une mise à jour. Reposez la question.'
 no_pending_tool_call: 'Aucune réponse de cette conversation n''attend de résultats d''outils.'
 tool_outputs_mismatch: 'Envoyez exactement un résultat pour chaque appel d''outil que la réponse attend.'
 client_tool_not_run: 'Non exécuté : la personne est passée à autre chose.'

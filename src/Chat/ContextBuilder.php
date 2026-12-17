@@ -12,6 +12,8 @@ final readonly class ContextBuilder
 {
     public const string CLEARED_RESULT = '[result cleared]';
 
+    public const array CLEARABLE_RESULTS = ['tool_result', 'web_search_tool_result', 'web_fetch_tool_result'];
+
     private const string SUMMARY_PREFIX = 'Earlier in this conversation: ';
 
     public function __construct(
@@ -89,8 +91,14 @@ final readonly class ContextBuilder
             return $message;
         }
         foreach ($message['content'] as $i => $block) {
-            if ('tool_result' === ($block['type'] ?? null)) {
-                $message['content'][$i]['content'] = self::CLEARED_RESULT;
+            $cleared = match ($block['type'] ?? null) {
+                'tool_result' => self::CLEARED_RESULT,
+                'web_search_tool_result' => ['type' => 'web_search_tool_result_error', 'error_code' => 'unavailable'],
+                'web_fetch_tool_result' => ['type' => 'web_fetch_tool_result_error', 'error_code' => 'unavailable'],
+                default => null,
+            };
+            if (null !== $cleared) {
+                $message['content'][$i]['content'] = $cleared;
             }
         }
 

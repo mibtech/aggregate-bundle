@@ -22,7 +22,8 @@ final class AnswerFailure
     {
         return match (true) {
             $failure instanceof ChatBudgetExhausted => $failure->errorCode,
-            $failure instanceof AnswerCut && 'max_tokens' === $failure->stopReason => 'chat.truncated',
+            $failure instanceof AnswerCut && \in_array($failure->stopReason, ['max_tokens', 'pause_turn'], true) => 'chat.truncated',
+            $failure instanceof NotResumable => 'chat.not_resumable',
             $failure instanceof AnswerCut && 'model_context_window_exceeded' === $failure->stopReason,
             $failure instanceof BadRequestException && str_contains((string) $failure->getAPIMessage(), 'prompt is too long') => 'chat.context_exceeded',
             default => 'chat.provider_failed',
@@ -33,8 +34,11 @@ final class AnswerFailure
     {
         if ($failure instanceof RateLimitException || ($failure instanceof APIStatusException && 'rate_limit_error' === $failure->getType())) {
             $retryAfter = $failure->response?->getHeaderLine('retry-after') ?? '';
+            if (!is_numeric($retryAfter)) {
+                return self::OVERLOAD_RETRY_SECONDS;
+            }
 
-            return is_numeric($retryAfter) && (int) $retryAfter <= self::LONGEST_RETRY_WAIT_SECONDS ? (int) $retryAfter : null;
+            return (int) $retryAfter <= self::LONGEST_RETRY_WAIT_SECONDS ? (int) $retryAfter : null;
         }
 
         return match (true) {

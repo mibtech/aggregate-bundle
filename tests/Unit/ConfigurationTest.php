@@ -21,7 +21,7 @@ final class ConfigurationTest extends TestCase
         self::assertSame(['claude-opus-5-5', null, 'medium', false, false], [$chat['model'], $chat['title_model'], $chat['effort'], $chat['web_search'], $chat['web_fetch']]);
         self::assertSame(['en' => 'English', 'fr' => 'French', 'ar' => 'Arabic'], $chat['languages']);
         self::assertSame([8000, 32000, 40000, 3, 180, 30], [$chat['max_message_chars'], $chat['max_output_tokens'], $chat['context_threshold'], $chat['verbatim_turns'], $chat['retention_days'], $chat['purge_days']]);
-        self::assertSame(['per_person_month' => 5_000_000, 'per_month' => 5_000_000, 'cost_weights' => ['input' => 1.0, 'cache_write' => 1.25, 'cache_read' => 0.1, 'output' => 5.0]], $chat['budget']);
+        self::assertSame(['per_person_month' => 5_000_000, 'per_month' => 5_000_000, 'cost_weights' => ['input' => 1.0, 'cache_write' => 1.25, 'cache_read' => 0.1, 'output' => 5.0, 'web_search' => 2500.0]], $chat['budget']);
         self::assertSame(['transport' => 'chat', 'statement_timeout_ms' => null], $chat['worker']);
         self::assertSame(['reading_bound' => 1000, 'proposal_ttl' => 600, 'writes_enabled' => true], $chat['tools']);
         self::assertSame('%env(default::FOUNDRY_PSEUDONYM_KEY)%', self::process([])['pseudonym_key']);

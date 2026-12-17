@@ -59,7 +59,8 @@ final class MibtechFoundryBundle extends AbstractBundle
                         ->stringNode('title_model')->info('The model that titles a conversation; the chat\'s model when null.')->defaultNull()->end()
                         ->enumNode('effort')->info('How much the model thinks and writes, sent as output_config.effort.')->values(['low', 'medium', 'high', 'xhigh', 'max'])->defaultValue('medium')->end()
                         ->booleanNode('web_search')->info('Lets the model search the web. Off: the model holds the person\'s data, and a page could get it to send that data out.')->defaultFalse()->end()
-                        ->booleanNode('web_fetch')->info('Lets the model read a web page whose address is in the conversation. Off for the same reason as web_search.')->defaultFalse()->end()
+                        ->booleanNode('web_fetch')->info('Lets the model read a web page whose address the person wrote or a web search found. Off for the same reason as web_search.')->defaultFalse()->end()
+                        ->integerNode('web_max_uses')->info('The most web searches, and the most web fetches, one call of the model may make.')->defaultValue(5)->min(1)->end()
                         ->stringNode('system_prompt')->info('What the model is told before every conversation.')->defaultValue(self::SYSTEM_PROMPT)->cannotBeEmpty()->end()
                         ->arrayNode('languages')
                             ->info('The locales an answer may be written in, each with its language name for the model.')
@@ -88,6 +89,7 @@ final class MibtechFoundryBundle extends AbstractBundle
                                         ->floatNode('cache_write')->defaultValue(1.25)->min(0)->end()
                                         ->floatNode('cache_read')->defaultValue(0.1)->min(0)->end()
                                         ->floatNode('output')->defaultValue(5.0)->min(0)->end()
+                                        ->floatNode('web_search')->info('One web search, $10 per 1,000: 2,500 input tokens at Claude Opus 5.5\'s $4 per million.')->defaultValue(2500.0)->min(0)->end()
                                     ->end()
                                 ->end()
                             ->end()
@@ -174,6 +176,7 @@ final class MibtechFoundryBundle extends AbstractBundle
                 $chat['effort'],
                 $chat['web_search'],
                 $chat['web_fetch'],
+                $chat['web_max_uses'],
                 $chat['system_prompt'],
                 $chat['languages'],
                 $chat['max_message_chars'],
@@ -185,7 +188,7 @@ final class MibtechFoundryBundle extends AbstractBundle
                 $chat['purge_days'],
                 $chat['budget']['per_person_month'],
                 $chat['budget']['per_month'],
-                inline_service(CostWeights::class)->args([$weights['input'], $weights['cache_write'], $weights['cache_read'], $weights['output']]),
+                inline_service(CostWeights::class)->args([$weights['input'], $weights['cache_write'], $weights['cache_read'], $weights['output'], $weights['web_search']]),
                 $chat['worker']['statement_timeout_ms'],
             ]);
         }

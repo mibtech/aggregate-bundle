@@ -35,11 +35,12 @@ class ConversationMessageRepository extends ServiceEntityRepository
     {
         $query = $this->createQueryBuilder('message')
             ->select(\sprintf(
-                'COALESCE(SUM(message.usage.input * %F + message.usage.cacheWritten * %F + message.usage.cached * %F + message.usage.output * %F), 0)',
+                'COALESCE(SUM(message.usage.input * %F + message.usage.cacheWritten * %F + message.usage.cached * %F + message.usage.output * %F + message.usage.webSearches * %F), 0)',
                 $weights->input,
                 $weights->cacheWrite,
                 $weights->cacheRead,
                 $weights->output,
+                $weights->webSearch,
             ))
             ->where('message.createdAt >= :since')
             ->setParameter('since', $since);

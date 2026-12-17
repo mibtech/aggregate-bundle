@@ -29,6 +29,8 @@ final readonly class ChatStream
 {
     public const int MAX_CONTINUATIONS = 3;
 
+    public const int MAX_PAUSES = 5;
+
     public const string GO_ON = 'Your last reply was cut off at the output limit. Go on from exactly where it stopped, without repeating it; if you were writing a tool call, write it again, smaller.';
 
     public function __construct(
@@ -124,6 +126,7 @@ final readonly class ChatStream
         $sinceCut = [\count($turnMessages), $stream->stepProgress()];
         $stalled = false;
         $continuations = 0;
+        $pauses = 0;
 
         while (true) {
             $stream->startStep();
@@ -154,6 +157,10 @@ final readonly class ChatStream
 
             $turnMessages[] = ['role' => 'assistant', 'content' => $content];
             if ('pause_turn' === $message->stopReason) {
+                if (self::MAX_PAUSES === $pauses++) {
+                    throw new AnswerCut($message->stopReason, 'The server tools paused the answer too many times.');
+                }
+
                 continue;
             }
             if ('tool_use' !== $message->stopReason) {
@@ -176,13 +183,13 @@ final readonly class ChatStream
                 $turnMessages[] = ['role' => 'user', 'content' => $results];
             }
             if ([] !== $toolbox->clientCalls()) {
-                $outcome->awaitClient($this->turnRecord->record($turnMessages), array_values($toolbox->clientCalls()));
+                $outcome->awaitClient($this->turnRecord->record(self::withoutGoOns($turnMessages)), array_values($toolbox->clientCalls()));
 
                 return;
             }
         }
 
-        $outcome->complete($this->turnRecord->record($turnMessages));
+        $outcome->complete($this->turnRecord->record(self::withoutGoOns($turnMessages)));
         if ('refusal' === $message->stopReason) {
             $outcome->fail(AnswerFailure::REFUSED);
         }
@@ -197,7 +204,11 @@ final readonly class ChatStream
             return [];
         }
 
-        $prior = $this->turnRecord->messages($turn->answer->getTurnRecord() ?? []);
+        $record = $turn->answer->getTurnRecord() ?? [];
+        $prior = $this->turnRecord->messages($record);
+        if ([] === $prior && [] !== $record) {
+            throw new NotResumable();
+        }
         $results = array_map(static fn (ClientToolOutput $output): array => [
             'type' => 'tool_result',
             'tool_use_id' => (string) $output->toolCallId,
@@ -212,6 +223,53 @@ final readonly class ChatStream
         }
 
         return [...$prior, ['role' => 'user', 'content' => $results]];
+    }
+
+    /**
+     * The turn as it is replayed later: a later turn would read a "go on" as a cut the person saw,
+     * so each one goes, and the text it went on from joins the rest of the reply.
+     *
+     * @param list<array{role: string, content: mixed}> $messages
+     *
+     * @return list<array{role: string, content: mixed}>
+     */
+    private static function withoutGoOns(array $messages): array
+    {
+        $kept = [];
+        $joinNext = false;
+        foreach ($messages as $message) {
+            if ('user' === $message['role'] && self::GO_ON === $message['content']) {
+                $joinNext = true;
+
+                continue;
+            }
+            $last = array_key_last($kept);
+            if ($joinNext && null !== $last && 'assistant' === $message['role'] && 'assistant' === $kept[$last]['role']) {
+                $kept[$last]['content'] = self::joined($kept[$last]['content'], $message['content']);
+            } else {
+                $kept[] = $message;
+            }
+            $joinNext = false;
+        }
+
+        return $kept;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $before
+     * @param list<array<string, mixed>> $after
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function joined(array $before, array $after): array
+    {
+        $last = array_key_last($before);
+        if (null !== $last && 'text' === $before[$last]['type'] && 'text' === ($after[0]['type'] ?? null)) {
+            $before[$last]['text'] .= $after[0]['text'];
+            array_shift($after);
+        }
+
+        return [...$before, ...$after];
     }
 
     private function forward(object $event, UiMessageStream $stream, StopSignal $stop): void

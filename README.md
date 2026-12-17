@@ -144,6 +144,7 @@ mibtech_foundry:
         # effort: medium              # low, medium, high, xhigh or max, sent as output_config.effort
         # web_search: false           # see Web search and web fetch
         # web_fetch: false
+        # web_max_uses: 5             # the most searches, and the most fetches, one call of the model may make
         # access_expression: "is_granted('chat:use')"
         # system_prompt: ...
         # languages: { en: English, fr: French, ar: Arabic }  # the locales an answer may be written in
@@ -157,7 +158,7 @@ mibtech_foundry:
         # budget:
         #     per_person_month: 5000000
         #     per_month: 5000000
-        #     cost_weights: { input: 1.0, cache_write: 1.25, cache_read: 0.1, output: 5.0 }
+        #     cost_weights: { input: 1.0, cache_write: 1.25, cache_read: 0.1, output: 5.0, web_search: 2500.0 }
         # worker:
         #     transport: chat
         #     statement_timeout_ms: ~
@@ -175,11 +176,16 @@ The chat calls Claude through Anthropic's PHP SDK (`anthropic-ai/sdk`), with the
 
 - Remove `platform` from `mibtech_foundry.chat`, and the `symfony/ai-*` packages if nothing else in the project requires them.
 - `model` now defaults to `claude-opus-5-5`; `effort` defaults to `medium`, the level Claude Opus 5.5 takes when none is sent.
-- An answer's `turn_record` is now kept in the Messages API's own shape. An answer kept before the upgrade is sent back to the model as its text, without its tool calls and results; no migration is needed.
+- An answer's `turn_record` is now kept in the Messages API's own shape. An answer kept before the upgrade is sent back to the model as its text, without its tool calls and results. An answer still awaiting a client tool's outputs at the upgrade cannot go on: sending the outputs ends it as failed, with `errorCode: chat.not_resumable`; the person asks again.
+- The token usage embedded in `conversation_message` gains `usage_web_searches`: generate a migration with `bin/console doctrine:migrations:diff`.
 
 #### Web search and web fetch
 
-Both are off by default: the model holds the person's data, and a page it reads could get it to send that data out. On, the request adds Anthropic's server tools `web_search_20260209` or `web_fetch_20260209`, which run on Anthropic's side. Each page a search finds streams as a `source-url` part (`sourceId`, `url`, `title`), as the AI SDK's own Anthropic provider sends them; a page web fetch read streams as a `source-url` part too.
+Both are off by default: the model holds the person's data, and a page it reads could get it to send that data out. On, the request adds Anthropic's server tools `web_search_20260209` or `web_fetch_20260209`, which run on Anthropic's side. Each page a search finds streams as a `source-url` part (`sourceId`, `url`, `title`), as the AI SDK's own Anthropic provider sends them; a page web fetch read streams as a `source-url` part too. These values come from the web: a client escapes them, and checks a URL's scheme, before showing or linking them.
+
+Each call of the model may search, and fetch, at most `web_max_uses` times. Web fetch reads only an address the person wrote or a search found, never one from what the chat's own tools read (`url_sources.client_tool_results: none`): those results hold data other people wrote. Each search weighs `cost_weights.web_search` in the budget; the default is a search's price ($10 per 1,000) in Claude Opus 5.5 input tokens.
+
+The `_20260209` versions filter results with code execution, so they are not eligible for zero data retention or HIPAA unless `allowed_callers: ["direct"]` is set, which the bundle does not set. Leave both off in a project that needs either.
 
 | Service | Default | Replace it to |
 |---|---|---|
