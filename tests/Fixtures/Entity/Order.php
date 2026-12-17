@@ -28,7 +28,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
         'customer.country' => new QueryParameter(filter: new ExactFilter(), property: 'customer.country'),
         'orderedAt' => new QueryParameter(filter: new ComparisonFilter(new ExactFilter())),
         'order[:property]' => new QueryParameter(filter: new SortFilter(), properties: ['orderedAt']),
-        'q' => new SearchParameter(['customer.name', 'customer.segment', 'partner.name']),
+        'q' => new SearchParameter(['customer.name', 'customer.segment', 'partner.name', 'customer.territory.name']),
     ],
 )]
 #[Get(security: "is_granted('ROLE_USER')", normalizationContext: ['groups' => ['order:read']])]

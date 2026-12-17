@@ -72,6 +72,10 @@ class Customer
     #[SerializedName('level')]
     public ?string $tier = null;
 
+    #[ORM\ManyToOne]
+    #[ApiProperty(security: "is_granted('ROLE_ADMIN')")]
+    public ?Region $territory = null;
+
     #[ORM\OneToOne(mappedBy: 'customer')]
     #[Groups(['customer:read'])]
     public ?Profile $profile = null;

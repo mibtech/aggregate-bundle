@@ -4,6 +4,7 @@ namespace Mibtech\FoundryBundle\Tests\Api;
 
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Order;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Region;
 
 final class SearchParameterTest extends FoundryApiTestCase
 {
@@ -63,6 +64,18 @@ final class SearchParameterTest extends FoundryApiTestCase
         self::assertSame([], $this->statuses('/orders?q=zinc', 'user'));
         self::assertResponseIsSuccessful();
         self::assertSame(['by partner'], $this->statuses('/orders?q=zinc', 'admin'));
+    }
+
+    public function testLeavesOutAFieldBehindADeniedMiddleRelation(): void
+    {
+        $north = new Region('North');
+        $customer = new Customer('Plain');
+        $customer->territory = $north;
+        self::persist($north, $customer, new Order($customer, 'by territory'));
+
+        self::assertSame([], $this->statuses('/orders?q=north', 'user'));
+        self::assertResponseIsSuccessful();
+        self::assertSame(['by territory'], $this->statuses('/orders?q=north', 'admin'));
     }
 
     private function persistOrders(): void
