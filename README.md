@@ -3,7 +3,9 @@
 Foundry's Symfony bundle for API Platform resources:
 
 - query filters with operators, validated values and documented OpenAPI forms;
-- aggregate endpoints: `GET /{resource}/aggregate` groups the rows the collection serves and returns counts, sums, averages, minimums, maximums and distinct counts per group, with totals.
+- aggregate endpoints: `GET /{resource}/aggregate` groups the rows the collection serves and returns counts, sums, averages, minimums, maximums and distinct counts per group, with totals;
+- sensitive fields: hidden or pseudonymised for any caller but a person signed in to the API;
+- the foundations of the in-app AI chat (its storage and extension points); the chat itself is not served yet.
 
 Requires PHP 8.5, Symfony 8.1, API Platform 5 with Doctrine ORM 3, and PostgreSQL (the queries use `date_trunc` and window functions).
 
@@ -96,6 +98,48 @@ A service implementing one of the first two is tagged by autoconfiguration; the 
 | `FieldPolicyInterface` | Fields never shown as a key or measure (such as personal data), classes never reached through a path, fields left out of a derived `groupBy`. |
 | `GroupByExpanderInterface` | Adds the keys a declared key implies, such as the parents of a relation. |
 | `RowPreservingFilterInterface` | Marks a filter that never multiplies rows, so it may cross a to-many relation. |
+
+## Sensitive fields
+
+Mark a property, or a parameterless `get`/`has`/`is` accessor:
+
+```php
+#[Sensitive(Treatment::Pseudonymize)]
+public ?string $email = null;
+
+#[Sensitive(Treatment::Hidden)]
+public ?string $phone = null;
+```
+
+A person signed in to the API reads the real values. Any other caller gets the treatments: the chat, a request with no signed-in user, and any serialization outside an API Platform request. `Hidden` removes the field; `Pseudonymize` replaces a scalar with a stable `psu_` stand-in. The treatments apply to nested records and to every item of a collection, after `ApiProperty(security: ...)`: a field it denies stays absent.
+
+`PseudonymExactFilter` matches a pseudonymised field in the caller's terms: the real value for a person, the `psu_` value served in a row for any other caller. A real value from such a caller answers 422 with `filter.pseudonym_expected`, translated in the `errors` domain.
+
+```php
+'email' => new QueryParameter(filter: PseudonymExactFilter::class),
+```
+
+Pseudonyms are an HMAC of the value under a secret, read from `FOUNDRY_PSEUDONYM_KEY` by default (`openssl rand -hex 32`). Changing it changes every pseudonym. A missing key fails when a pseudonym is first needed.
+
+## Chat
+
+Off by default. Enable it with the entity of the people who chat:
+
+```yaml
+mibtech_foundry:
+    chat:
+        user_class: App\Entity\User
+        # access_expression: "is_granted('chat:use')"
+```
+
+The bundle maps its entities (`Conversation`, `ConversationMessage`, `ConversationMessageEvent`), resolves their user relation to `user_class`, and declares the `write_proposal` table, which only DBAL writes. It ships no migrations: generate them in your project with `bin/console doctrine:migrations:diff`. PostgreSQL only.
+
+| Service | Default | Replace it to |
+|---|---|---|
+| `ChatIdentityInterface` | `ChatIdentity`: a turn runs with the person's token, marked as the chat | identify the chat another way |
+| `WritePolicyInterface` | `UserRightsWritePolicy`: the chat may propose whatever the person may do; the person applies each write | limit what the chat may propose |
+
+Define your own service under the interface's name to replace the default.
 
 ## License
 

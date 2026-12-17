@@ -6,6 +6,7 @@ use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Symfony\Bundle\ApiPlatformBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Mibtech\FoundryBundle\MibtechFoundryBundle;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\User;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -63,6 +64,7 @@ final class TestKernel extends Kernel
                 ]],
             ],
         ]);
+        $container->extension('mibtech_foundry', ['chat' => ['user_class' => User::class]]);
         $container->extension('api_platform', [
             'title' => 'Aggregate bundle test',
             'mapping' => ['paths' => ['%kernel.project_dir%/Entity']],
