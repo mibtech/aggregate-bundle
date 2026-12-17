@@ -12,6 +12,9 @@ final readonly class Claude
 {
     public const array THINKING = ['type' => 'adaptive', 'display' => 'summarized'];
 
+    /** A title or a summary needs little thinking: at the model's default effort, thinking can take the whole output. */
+    public const string BACKGROUND_EFFORT = 'low';
+
     /**
      * The chat builds its history itself and trims it (cleared tool results, a summary): a thinking
      * block whose history changed is dropped rather than refused.
@@ -81,6 +84,7 @@ final readonly class Claude
             maxTokens: $this->maxTokens($maxTokens),
             messages: [['role' => 'user', 'content' => $text]],
             model: $model,
+            outputConfig: ['effort' => self::BACKGROUND_EFFORT],
             system: $system,
         );
         $this->spend->meter($message);

@@ -217,7 +217,7 @@ return static function (ContainerConfigurator $container): void {
         ->args([service(TurnRecord::class), service(ChatSettings::class), service('clock'), service('api_platform.iri_converter'), service('property_accessor'), service(SensitiveFieldResolver::class), service(SensitivityApplier::class)]);
 
     $services->set(ContextTrimmer::class)
-        ->args([service(Claude::class), service(TurnRecord::class), service(ChatSettings::class)]);
+        ->args([service(Claude::class), service(TurnRecord::class), service(ChatSettings::class), service('logger')]);
 
     $services->set(ConversationTitler::class)
         ->args([service(Claude::class), service(ChatSettings::class)]);

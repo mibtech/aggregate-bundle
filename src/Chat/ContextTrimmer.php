@@ -5,15 +5,18 @@ namespace Mibtech\FoundryBundle\Chat;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageRole;
+use Psr\Log\LoggerInterface;
 
 final readonly class ContextTrimmer
 {
-    private const int SUMMARY_MAX_TOKENS = 2048;
+    /** Room for the model's thinking as well as the summary, still capped by the budget left. */
+    private const int SUMMARY_MAX_TOKENS = 8192;
 
     public function __construct(
         private Claude $claude,
         private TurnRecord $turnRecord,
         private ChatSettings $settings,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -25,7 +28,15 @@ final readonly class ContextTrimmer
             return;
         }
 
-        $clearUpTo = $this->clearingBoundary($conversation, $trimmable, $context);
+        $tokensPerChar = $context / max(1, $this->sentChars($conversation));
+        $floor = $context - (int) ($this->charsOf($conversation, $trimmable) * $tokensPerChar);
+        if ($floor > $this->settings->contextThreshold) {
+            $this->logger->info('Chat conversation {conversation} not trimmed: what a trimming keeps (instructions, tools, the latest {turns} turns) is about {floor} tokens, above the threshold of {threshold}.', ['conversation' => $conversation->getId(), 'turns' => $this->settings->verbatimTurns, 'floor' => $floor, 'threshold' => $this->settings->contextThreshold]);
+
+            return;
+        }
+
+        $clearUpTo = $this->clearingBoundary($conversation, $trimmable, $context, $tokensPerChar);
         if (null !== $clearUpTo) {
             $conversation->clearToolResultsUpTo($clearUpTo);
 
@@ -46,9 +57,8 @@ final readonly class ContextTrimmer
     /**
      * @param non-empty-list<ConversationMessage> $trimmable
      */
-    private function clearingBoundary(Conversation $conversation, array $trimmable, int $context): ?int
+    private function clearingBoundary(Conversation $conversation, array $trimmable, int $context, float $tokensPerChar): ?int
     {
-        $tokensPerChar = $context / max(1, $this->sentChars($conversation));
         $toFree = $context - intdiv($this->settings->contextThreshold, 2);
 
         $freed = 0.0;
@@ -102,11 +112,16 @@ final readonly class ContextTrimmer
 
     private function sentChars(Conversation $conversation): int
     {
-        $chars = \strlen((string) $conversation->getSummary());
-        foreach ($conversation->getThread() as $message) {
-            if ($conversation->summaryCovers($message)) {
-                continue;
-            }
+        $covered = array_filter($conversation->getThread(), static fn (ConversationMessage $message): bool => !$conversation->summaryCovers($message));
+
+        return \strlen((string) $conversation->getSummary()) + $this->charsOf($conversation, $covered);
+    }
+
+    /** @param array<ConversationMessage> $messages */
+    private function charsOf(Conversation $conversation, array $messages): int
+    {
+        $chars = 0;
+        foreach ($messages as $message) {
             $chars += match (true) {
                 ConversationMessageRole::User === $message->getRole() => \strlen($message->getModelText() ?? $message->getText()),
                 $conversation->hasClearedResultsOf($message) => \strlen($message->getText()),

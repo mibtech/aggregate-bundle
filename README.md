@@ -174,7 +174,9 @@ The chat calls Claude through Anthropic's PHP SDK (`anthropic-ai/sdk`), with the
 
 The model is told who is asking: after `system_prompt`, the instructions name the person's record by its IRI and, when the user class has a readable `displayName`, by that name, treated as the chat's tools serve it: pseudonymised under `#[Sensitive(Treatment::Pseudonymize)]`, left out under `Hidden`. "Me", "my" and "mine" in a question then mean that record. The user class must be an API resource. The person comes after the configured prompt, so every conversation starts with the same text.
 
-After an answer whose context is above `context_threshold`, the turns before the latest `verbatim_turns` questions are trimmed: their tool results are cleared when that frees enough, else they are summarized by the chat's model. When the summary call fails, their tool results are cleared instead, and the failure is logged as a warning. The context measured includes the latest answer's own turn, which a trimming keeps: when the instructions, the tools and the kept turns alone are above the threshold, each answer is trimmed again.
+After an answer whose context is above `context_threshold`, the turns before the latest `verbatim_turns` questions are trimmed: their tool results are cleared when that frees enough, else they are summarized by the chat's model. When the summary call fails, their tool results are cleared instead, and the failure is logged as an error. The context measured includes the latest turns, which a trimming keeps: when they, the instructions and the tools are already above the threshold, nothing is trimmed and an info line says so; raise `context_threshold` or lower `verbatim_turns`.
+
+The title and the summary are asked at effort `low`, so the model's thinking leaves room for the text; `title_model` must accept `output_config.effort` (Claude 4.6 and later).
 
 #### Upgrading from Symfony AI
 
