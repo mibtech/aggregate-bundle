@@ -6,10 +6,11 @@ use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessagePartType;
 use Psr\Clock\ClockInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 /**
- * A proposal as the chat's page shows it: a `data-proposal` part, the card the person applies. Its
- * status is read live from the proposal, so a stored part keeps only what was proposed.
+ * A proposal as the chat's page shows it: the `propose` call awaiting the person's approval. What
+ * became of it is read live from the proposal, so a stored part keeps only what was proposed.
  */
 final readonly class ChatProposals
 {
@@ -22,44 +23,30 @@ final readonly class ChatProposals
     public function __construct(
         private WriteProposalStore $store,
         private ClockInterface $clock,
+        private TranslatorInterface $translator,
     ) {
     }
 
     /**
      * @param array{before: array<string, mixed>|null, after: array<string, mixed>|null, effect?: string|null} $preview
      *
-     * @return array{type: string, id: string, data: array<string, mixed>}
+     * @return array{id: string, descriptor: array<string, mixed>}
      */
-    public static function card(WriteProposal $proposal, WriteOperation $write, array $preview): array
+    public static function approval(WriteProposal $proposal, WriteOperation $write, array $preview): array
     {
-        return ['type' => ConversationMessagePartType::Proposal->value, 'id' => $proposal->reference, 'data' => [
-            'proposal' => $proposal->reference,
+        return ['id' => $proposal->reference, 'descriptor' => [
             'operation' => $proposal->operation,
             'kind' => $write->kind,
             'target' => $proposal->target,
             'preview' => $preview,
             'expiresAt' => $proposal->expiresAt->format(\DATE_ATOM),
-            'status' => self::PENDING,
-            'outcome' => null,
         ]];
     }
 
-    /**
-     * @param array<string, mixed> $part
-     *
-     * @return array<string, mixed>
-     */
-    public static function stored(array $part): array
-    {
-        $part['data'] = array_diff_key((array) $part['data'], ['status' => null, 'outcome' => null]);
-
-        return $part;
-    }
-
     /** @param array<string, mixed> $part */
-    public static function isCard(array $part): bool
+    public static function isProposal(array $part): bool
     {
-        return ConversationMessagePartType::Proposal->value === ($part['type'] ?? null);
+        return ConversationMessagePartType::DynamicTool->value === $part['type'] && isset($part['approval']['id']);
     }
 
     /**
@@ -69,7 +56,7 @@ final readonly class ChatProposals
      */
     public function withStatus(array $parts): array
     {
-        return array_map(fn (array $part): array => self::isCard($part) ? $this->live($part) : $part, $parts);
+        return array_map(fn (array $part): array => self::isProposal($part) ? $this->live($part) : $part, $parts);
     }
 
     /**
@@ -77,12 +64,19 @@ final readonly class ChatProposals
      *
      * @return array<string, mixed>
      */
-    public function live(array $part): array
+    public function live(array $part, ?string $locale = null): array
     {
-        [$status, $outcome] = $this->statusOf($this->store->find((string) $part['id']));
-        $part['data'] = [...(array) $part['data'], 'status' => $status, 'outcome' => $outcome];
+        [$status, $outcome] = $this->statusOf($this->store->find((string) $part['approval']['id']));
+        $approval = (array) $part['approval'];
+        $reason = fn (string $code): string => $this->translator->trans('proposal.'.$code, [], 'chat', $locale);
 
-        return $part;
+        return match ($status) {
+            self::PENDING => $part,
+            self::APPLYING => array_replace($part, ['state' => ConversationMessage::TOOL_APPROVAL_RESPONDED, 'approval' => $approval + ['approved' => true]]),
+            self::APPLIED => array_replace($part, ['state' => ConversationMessage::TOOL_DONE, 'output' => $outcome, 'approval' => $approval + ['approved' => true]]),
+            self::FAILED => array_replace($part, ['state' => ConversationMessage::TOOL_FAILED, 'errorText' => $reason((string) ($outcome['reason'] ?? 'failed')), 'approval' => $approval + ['approved' => true]]),
+            default => array_replace($part, ['state' => ConversationMessage::TOOL_DENIED, 'approval' => $approval + ['approved' => false, 'reason' => $reason(self::EXPIRED)]]),
+        };
     }
 
     /** @param list<ConversationMessage> $messages */
@@ -90,8 +84,8 @@ final readonly class ChatProposals
     {
         $references = [];
         foreach ($messages as $message) {
-            foreach (array_filter($message->getPartsAsSent(), self::isCard(...)) as $part) {
-                $references[] = (string) $part['id'];
+            foreach (array_filter($message->getPartsAsSent(), self::isProposal(...)) as $part) {
+                $references[] = (string) $part['approval']['id'];
             }
         }
         $this->store->expire($references);
@@ -109,13 +103,15 @@ final readonly class ChatProposals
         $thread = $conversation->getThread();
         foreach ($conversation->getMessages() as $message) {
             $shown = \in_array($message, $thread, true);
-            foreach (array_filter($message->getPartsAsSent(), self::isCard(...)) as $part) {
-                $data = $this->live($part)['data'];
-                if ($shown ? self::EXPIRED !== $data['status'] : \in_array($data['status'], [self::APPLIED, self::APPLYING], true)) {
-                    $lines[] = \sprintf('Proposal %s (%s %s): %s.', $data['proposal'], $data['operation'], $data['target'] ?? 'new record', match ($data['status']) {
+            foreach (array_filter($message->getPartsAsSent(), self::isProposal(...)) as $part) {
+                $reference = (string) $part['approval']['id'];
+                $proposed = (array) $part['approval']['descriptor'];
+                [$status, $outcome] = $this->statusOf($this->store->find($reference));
+                if ($shown ? self::EXPIRED !== $status : \in_array($status, [self::APPLIED, self::APPLYING], true)) {
+                    $lines[] = \sprintf('Proposal %s (%s %s): %s.', $reference, $proposed['operation'], $proposed['target'] ?? 'new record', match ($status) {
                         self::APPLIED => 'applied by the person',
                         self::APPLYING => 'being applied',
-                        self::FAILED => 'not applied, refused at apply ('.($data['outcome']['reason'] ?? 'refused').')',
+                        self::FAILED => 'not applied, refused at apply ('.($outcome['reason'] ?? 'refused').')',
                         default => 'awaiting the person',
                     });
                 }

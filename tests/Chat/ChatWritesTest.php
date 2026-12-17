@@ -125,14 +125,14 @@ final class ChatWritesTest extends FoundryApiTestCase
     public function testThePersonAppliesAProposalOnceAndTheRecordIsWrittenAsThem(): void
     {
         $answer = $this->proposed(['resource' => 'tickets', 'operation' => 'create', 'payload' => ['title' => 'Printer jam']]);
-        $reference = $answer->getPartsAsSent()[1]['id'];
+        $reference = $answer->getPartsAsSent()[1]['approval']['id'];
 
         $applied = $this->apply($answer, $reference);
 
         self::assertSame(200, $applied->getStatusCode());
         $part = $applied->toArray();
-        self::assertSame(['data-proposal', $reference, 'applied'], [$part['type'], $part['id'], $part['data']['status']]);
-        self::assertSame('Printer jam', $part['data']['outcome']['applied']['title']);
+        self::assertSame(['dynamic-tool', 'propose', $reference, 'output-available', true], [$part['type'], $part['toolName'], $part['approval']['id'], $part['state'], $part['approval']['approved']]);
+        self::assertSame('Printer jam', $part['output']['applied']['title']);
         self::assertSame(['Printer jam', self::ANA], self::em()->getConnection()->fetchNumeric('SELECT title, opened_by FROM ticket'));
         self::assertSame(['Printer jam'], $this->mailbox()->sent);
 
@@ -141,7 +141,7 @@ final class ChatWritesTest extends FoundryApiTestCase
         self::assertSame(1, self::tickets(), 'a second apply writes nothing');
 
         $shown = $this->as(self::ANA)->request('GET', '/conversation_messages/'.$answer->getId())->toArray();
-        self::assertSame(['applied', 'Printer jam'], [$shown['parts'][1]['data']['status'], $shown['parts'][1]['data']['outcome']['applied']['title']], 'a stored proposal shows what became of it');
+        self::assertSame(['output-available', 'Printer jam'], [$shown['parts'][1]['state'], $shown['parts'][1]['output']['applied']['title']], 'a stored proposal shows what became of it');
 
         $proposals = self::getContainer()->get(ChatProposals::class);
         \assert($proposals instanceof ChatProposals);
@@ -155,10 +155,10 @@ final class ChatWritesTest extends FoundryApiTestCase
         $answer = $this->proposed(['resource' => 'tickets', 'operation' => 'create', 'payload' => ['title' => 'Printer jam']]);
         self::em()->getConnection()->executeStatement('UPDATE app_user SET roles = ? WHERE id = ?', ['["ROLE_USER"]', $this->ana->id]);
 
-        $refused = $this->apply($answer, $answer->getPartsAsSent()[1]['id']);
+        $refused = $this->apply($answer, $answer->getPartsAsSent()[1]['approval']['id']);
 
         self::assertSame([403, 'proposal.denied'], [$refused->getStatusCode(), $refused->toArray(false)['reason']]);
-        self::assertSame('failed', $refused->toArray(false)['proposal']['data']['status']);
+        self::assertSame(['output-error', 'You are no longer allowed to make this change.'], [$refused->toArray(false)['proposal']['state'], $refused->toArray(false)['proposal']['errorText']]);
         self::assertSame(0, self::tickets());
     }
 
@@ -167,7 +167,7 @@ final class ChatWritesTest extends FoundryApiTestCase
         $answer = $this->proposed(['resource' => 'tickets', 'operation' => 'create', 'payload' => ['title' => 'Printer jam']]);
         self::persist(new User('bob@example.com', self::AGENT));
 
-        self::assertSame(404, $this->apply($answer, $answer->getPartsAsSent()[1]['id'], 'bob@example.com')->getStatusCode());
+        self::assertSame(404, $this->apply($answer, $answer->getPartsAsSent()[1]['approval']['id'], 'bob@example.com')->getStatusCode());
         self::assertSame(0, self::tickets());
     }
 
@@ -178,7 +178,7 @@ final class ChatWritesTest extends FoundryApiTestCase
         $other = new Conversation($answer->getConversation()->getUser(), new \DateTimeImmutable());
         $elsewhere = $this->answer($other, [$part]);
 
-        $refused = $this->apply($elsewhere, $part['id']);
+        $refused = $this->apply($elsewhere, $part['approval']['id']);
 
         self::assertSame([404, 'proposal.unknown_proposal'], [$refused->getStatusCode(), $refused->toArray(false)['reason']], 'the proposal is bound to its conversation, even with its card copied');
         self::assertSame(0, self::tickets());
@@ -189,10 +189,11 @@ final class ChatWritesTest extends FoundryApiTestCase
         $answer = $this->proposed(['resource' => 'tickets', 'operation' => 'create', 'payload' => ['title' => 'Printer jam']]);
         self::em()->getConnection()->executeStatement("UPDATE write_proposal SET expires_at = now() - interval '1 second'");
 
-        $refused = $this->apply($answer, $answer->getPartsAsSent()[1]['id'], locale: 'fr');
+        $refused = $this->apply($answer, $answer->getPartsAsSent()[1]['approval']['id'], locale: 'fr');
 
         self::assertSame([410, 'proposal.expired'], [$refused->getStatusCode(), $refused->toArray(false)['reason']]);
         self::assertSame('Cette proposition a expiré ; rien n’a été écrit. Demandez-la à nouveau.', $refused->toArray(false)['detail']);
+        self::assertSame(['output-denied', false, 'Cette proposition a expiré ; rien n’a été écrit. Demandez-la à nouveau.'], [$refused->toArray(false)['proposal']['state'], $refused->toArray(false)['proposal']['approval']['approved'], $refused->toArray(false)['proposal']['approval']['reason']], 'an expired proposal is shown as denied');
         self::assertSame(0, self::tickets());
     }
 
@@ -204,7 +205,7 @@ final class ChatWritesTest extends FoundryApiTestCase
 
         self::assertNotContains('propose', array_map(static fn ($tool): string => $tool->name(), self::toolbox()->tools()));
         self::assertArrayNotHasKey('writes', self::ok($this->call('list_resources', ['resource' => 'tickets'])));
-        $refused = $this->apply($answer, $answer->getPartsAsSent()[1]['id']);
+        $refused = $this->apply($answer, $answer->getPartsAsSent()[1]['approval']['id']);
         self::assertSame([503, 'proposal.writes_disabled'], [$refused->getStatusCode(), $refused->toArray(false)['reason']]);
         self::assertSame(0, self::tickets());
     }
@@ -225,12 +226,12 @@ final class ChatWritesTest extends FoundryApiTestCase
     {
         $result = $this->call('propose', $arguments);
         self::ok($result);
-        $part = $result->meta[ToolResult::PROPOSAL_META];
-        \assert(\is_array($part));
+        $approval = $result->meta[ToolResult::PROPOSAL_META];
+        \assert(\is_array($approval));
         $conversation = self::em()->find(Conversation::class, $this->conversation->getId());
         \assert($conversation instanceof Conversation);
 
-        return $this->answer($conversation, [$part]);
+        return $this->answer($conversation, [['type' => 'dynamic-tool', 'toolCallId' => 'call_propose', 'toolName' => 'propose', 'state' => 'approval-requested', 'input' => $arguments, 'approval' => $approval]]);
     }
 
     /** @param list<array<string, mixed>> $parts */

@@ -41,14 +41,14 @@ final readonly class ToolResult
     }
 
     /**
-     * A proposed write, which carries in its metadata the card the chat's page shows for the person to apply.
+     * A proposed write, which carries in its metadata the approval the chat's page asks of the person.
      *
-     * @param array<string, mixed> $structured
-     * @param array<string, mixed> $card
+     * @param array<string, mixed>                                $structured
+     * @param array{id: string, descriptor: array<string, mixed>} $approval
      */
-    public static function proposed(array $structured, array $card): self
+    public static function proposed(array $structured, array $approval): self
     {
-        return new self(self::text($structured), false, $structured, [self::PROPOSAL_META => $card]);
+        return new self(self::text($structured), false, $structured, [self::PROPOSAL_META => $approval]);
     }
 
     /** @param array<string, string> $context */

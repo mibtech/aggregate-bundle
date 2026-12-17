@@ -64,7 +64,7 @@ final readonly class ChatStream
      */
     public function run(ChatTurn $turn, \Closure $send): AnswerOutcome
     {
-        $stream = new UiMessageStream($send, $turn->answer->getPartsAsSent(), $turn->answer->getReads());
+        $stream = new UiMessageStream($send, $turn->answer->getPartsAsSent());
         foreach ($turn->toolOutputs as $output) {
             $stream->clientToolOutput($output);
         }
@@ -119,15 +119,17 @@ final readonly class ChatStream
             $this->requestStack,
             $turn->requestLocale,
             $turn->clientTools,
-            function (ToolCall $call, ToolStep $step, ?ChatToolResult $result) use ($stream, $turn): void {
-                $stream->toolActivity($call->getId(), $call->getName(), self::resourceOf($call), $this->toolLabel($call->getName(), $turn->locale), $step, null === $result ? null : ToolRead::of($call->getName(), $result));
-                $card = $result?->meta[ChatToolResult::PROPOSAL_META] ?? null;
-                if (\is_array($card)) {
-                    $stream->proposal($card);
-                }
+            static function (ToolCall $call, ?ChatToolResult $result) use ($stream): void {
+                $approval = $result?->meta[ChatToolResult::PROPOSAL_META] ?? null;
+                match (true) {
+                    null === $result => $stream->toolCall($call->getId(), $call->getName(), (object) $call->getArguments()),
+                    \is_array($approval) => $stream->approvalRequest($call->getId(), $approval),
+                    $result->isError => $stream->toolError($call->getId(), $result->text),
+                    default => $stream->toolOutput($call->getId(), $result->meta[ChatToolResult::READ_META] ?? null),
+                };
             },
             static function (ToolCall $call, \stdClass $input) use ($stream): void {
-                $stream->clientToolCall($call->getId(), $call->getName(), $input);
+                $stream->toolCall($call->getId(), $call->getName(), $input);
             },
         );
         $messages = $this->contextBuilder->build($turn->conversation, $turn->answer);
@@ -267,16 +269,16 @@ final readonly class ChatStream
         if (ConversationMessageStatus::Interrupted === $outcome->status()) {
             $stream->abort();
         }
-        $metadata = array_filter(['tokenUsage' => $usage->toArray(), 'reads' => $stream->reads()]);
-        if ([] !== $metadata) {
-            $stream->metadata($metadata);
+        $tokenUsage = $usage->toArray();
+        if (null !== $tokenUsage) {
+            $stream->metadata(['tokenUsage' => $tokenUsage]);
         }
 
         $record = [] !== $outcome->record() ? $outcome->record() : ($answer->getTurnRecord() ?? []);
         $this->em->wrapInTransaction(function () use ($conversation, $answer, $stream, $outcome, $record, $usage): void {
             $this->conversations->lockForAnswer($conversation);
             $this->em->refresh($answer);
-            $answer->finish($outcome->status(), $outcome->errorCode(), $stream->parts(), $record, $usage, $stream->reads());
+            $answer->finish($outcome->status(), $outcome->errorCode(), $stream->parts(), $record, $usage);
             $conversation->endAnswer($answer);
             $conversation->touch($this->clock->now());
         });
@@ -307,21 +309,6 @@ final readonly class ChatStream
         $ids = array_map(static fn (ToolCall $call): string => $call->getId(), $calls);
 
         return array_values(array_filter($messages, static fn (MessageInterface $message): bool => !$message instanceof ToolCallMessage || !\in_array($message->getToolCall()->getId(), $ids, true)));
-    }
-
-    private function toolLabel(string $tool, string $locale): string
-    {
-        $key = 'tool.'.$tool;
-        $label = $this->translator->trans($key, [], 'chat', $locale);
-
-        return $label === $key ? $this->translator->trans('tool.default', [], 'chat', $locale) : $label;
-    }
-
-    private static function resourceOf(ToolCall $call): ?string
-    {
-        $resource = $call->getArguments()['resource'] ?? null;
-
-        return \is_string($resource) ? $resource : null;
     }
 
     private static function textOf(ResultInterface $result): string

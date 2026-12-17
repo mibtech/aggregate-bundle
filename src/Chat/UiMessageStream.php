@@ -5,7 +5,6 @@ namespace Mibtech\FoundryBundle\Chat;
 use Mibtech\FoundryBundle\Chat\Dto\ClientToolOutput;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessagePartType;
-use Mibtech\FoundryBundle\Chat\Write\ChatProposals;
 use Symfony\Component\HttpFoundation\ServerEvent;
 
 final class UiMessageStream
@@ -28,14 +27,12 @@ final class UiMessageStream
     private bool $continuing = false;
 
     /**
-     * @param \Closure(ServerEvent): mixed                             $send
-     * @param list<array<string, mixed>>                               $parts the stored parts of the answer it continues
-     * @param list<array{tool: string, resource: string, url: string}> $reads the stored reads of the answer it continues
+     * @param \Closure(ServerEvent): mixed $send
+     * @param list<array<string, mixed>>   $parts the stored parts of the answer it continues
      */
     public function __construct(
         private readonly \Closure $send,
         private array $parts = [],
-        private array $reads = [],
     ) {
     }
 
@@ -123,36 +120,30 @@ final class UiMessageStream
         }
     }
 
-    /** A step streams once when it starts and again when it ends, under the same id, so a client replaces it. */
-    public function toolActivity(string $toolCallId, string $tool, ?string $resource, string $label, ToolStep $step, ?ToolRead $read = null): void
-    {
-        $this->endOpenPart();
-        $this->part([
-            'type' => ConversationMessagePartType::ToolActivity->value,
-            'id' => $toolCallId,
-            'data' => ['tool' => $tool, 'resource' => $read->resource ?? $resource, 'label' => $label, 'state' => $step->value] + (null === $read ? [] : ['url' => $read->url]),
-        ]);
-    }
-
-    /** @param array<string, mixed> $card a `data-proposal` part, which stays in the answer */
-    public function proposal(array $card): void
-    {
-        $this->endOpenPart();
-        $this->kept = true;
-        $this->part($card);
-    }
-
-    /** @return list<array{tool: string, resource: string, url: string}> */
-    public function reads(): array
-    {
-        return $this->reads;
-    }
-
-    public function clientToolCall(string $toolCallId, string $toolName, object $input): void
+    public function toolCall(string $toolCallId, string $toolName, object $input): void
     {
         $this->endOpenPart();
         $this->part(['type' => 'tool-input-start', 'toolCallId' => $toolCallId, 'toolName' => $toolName, 'dynamic' => true]);
         $this->part(['type' => 'tool-input-available', 'toolCallId' => $toolCallId, 'toolName' => $toolName, 'input' => $input, 'dynamic' => true]);
+    }
+
+    public function toolOutput(string $toolCallId, mixed $output): void
+    {
+        $this->kept = true;
+        $this->part(['type' => 'tool-output-available', 'toolCallId' => $toolCallId, 'output' => $output, 'dynamic' => true]);
+    }
+
+    public function toolError(string $toolCallId, string $errorText): void
+    {
+        $this->kept = true;
+        $this->part(['type' => 'tool-output-error', 'toolCallId' => $toolCallId, 'errorText' => $errorText, 'dynamic' => true]);
+    }
+
+    /** @param array<mixed> $approval as `ChatProposals::approval()` made it */
+    public function approvalRequest(string $toolCallId, array $approval): void
+    {
+        $this->kept = true;
+        $this->part(['type' => 'tool-approval-request', 'approvalId' => $approval['id'], 'toolCallId' => $toolCallId, 'approvalDescriptor' => $approval['descriptor']]);
     }
 
     public function clientToolOutput(ClientToolOutput $output): void
@@ -229,15 +220,14 @@ final class UiMessageStream
     }
 
     /**
-     * What a run kept, rebuilt from what it sent after the parts and reads it continued.
+     * What a run kept, rebuilt from what it sent after the parts it continued.
      *
-     * @param list<array<string, mixed>>                               $parts
-     * @param list<array{tool: string, resource: string, url: string}> $reads
-     * @param list<string>                                             $sent
+     * @param list<array<string, mixed>> $parts
+     * @param list<string>               $sent
      */
-    public static function replayed(array $parts, array $reads, array $sent): self
+    public static function replayed(array $parts, array $sent): self
     {
-        $stream = new self(static function (): void {}, $parts, $reads);
+        $stream = new self(static function (): void {}, $parts);
         foreach ($sent as $data) {
             $part = json_decode($data);
             if ($part instanceof \stdClass) {
@@ -265,13 +255,14 @@ final class UiMessageStream
         match ($part['type']) {
             'start-step' => $this->parts[] = ['type' => ConversationMessagePartType::StepStart->value],
             'text-start' => $this->parts[] = ['type' => ConversationMessagePartType::Text->value, 'text' => ''],
+            'reasoning-start' => $this->parts[] = ['type' => ConversationMessagePartType::Reasoning->value, 'id' => $part['id'], 'text' => ''],
             'text-delta' => $this->keepDelta(ConversationMessagePartType::Text, $part['delta']),
-            'reasoning-start' => $this->parts[] = ['type' => ConversationMessagePartType::Reasoning->value, 'text' => ''],
             'reasoning-delta' => $this->keepDelta(ConversationMessagePartType::Reasoning, $part['delta']),
-            ConversationMessagePartType::ToolActivity->value => $this->keepActivity($part['id'], (array) $part['data']),
-            ConversationMessagePartType::Proposal->value => $this->parts[] = ChatProposals::stored($part),
+            'text-end' => $this->keepEnd(ConversationMessagePartType::Text),
+            'reasoning-end' => $this->keepEnd(ConversationMessagePartType::Reasoning),
             'tool-input-available' => $this->parts[] = ['type' => ConversationMessagePartType::DynamicTool->value, 'toolCallId' => $part['toolCallId'], 'toolName' => $part['toolName'], 'state' => ConversationMessage::TOOL_AWAITING, 'input' => $part['input']],
             'tool-output-available', 'tool-output-error' => $this->settle($part['toolCallId'], $part['output'] ?? null, $part['errorText'] ?? null),
+            'tool-approval-request' => $this->settle($part['toolCallId'], approval: ['id' => $part['approvalId'], 'descriptor' => $part['approvalDescriptor']]),
             default => null,
         };
     }
@@ -284,31 +275,20 @@ final class UiMessageStream
         $this->parts[\count($this->parts) - 1]['text'] .= $delta;
     }
 
-    /**
-     * @param array<string, mixed> $activity
-     */
-    private function keepActivity(string $toolCallId, array $activity): void
+    private function keepEnd(ConversationMessagePartType $type): void
     {
-        if (isset($activity['url']) && !\in_array($activity['url'], array_column($this->reads, 'url'), true)) {
-            $this->reads[] = ['tool' => $activity['tool'], 'resource' => $activity['resource'], 'url' => $activity['url']];
+        $last = array_key_last($this->parts);
+        if (null !== $last && $type->value === $this->parts[$last]['type']) {
+            $this->parts[$last]['state'] = ConversationMessage::PART_DONE;
         }
-
-        $step = ['type' => ConversationMessagePartType::ToolActivity->value, 'id' => $toolCallId, 'data' => $activity];
-        foreach ($this->parts as $i => $part) {
-            if (ConversationMessagePartType::ToolActivity->value === $part['type'] && $toolCallId === $part['id']) {
-                $this->parts[$i] = $step;
-
-                return;
-            }
-        }
-        $this->parts[] = $step;
     }
 
-    private function settle(string $toolCallId, mixed $output, ?string $errorText): void
+    /** @param array<string, mixed>|null $approval */
+    private function settle(string $toolCallId, mixed $output = null, ?string $errorText = null, ?array $approval = null): void
     {
         foreach ($this->parts as $i => $part) {
             if (($part['toolCallId'] ?? null) === $toolCallId) {
-                $this->parts[$i] = ConversationMessage::settled($part, $output, $errorText);
+                $this->parts[$i] = null === $approval ? ConversationMessage::settled($part, $output, $errorText) : array_replace($part, ['state' => ConversationMessage::TOOL_APPROVAL_REQUESTED, 'approval' => $approval]);
             }
         }
     }

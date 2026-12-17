@@ -78,8 +78,8 @@ final readonly class LostAnswers
     {
         $answer = $conversation->getActiveAnswer() ?? throw new \LogicException('No answer to declare lost.');
         $locale = self::localeOf($conversation);
-        $streamed = UiMessageStream::replayed($answer->getPartsAsSent(), $answer->getReads(), array_column($this->sent->after((int) $answer->getId(), 0), 'data'));
-        $answer->lose(AnswerFailure::WORKER_LOST, $streamed->parts(), $streamed->reads(), $this->translator->trans('client_tool_not_run', [], 'chat', $locale), $this->clock->now());
+        $streamed = UiMessageStream::replayed($answer->getPartsAsSent(), array_column($this->sent->after((int) $answer->getId(), 0), 'data'));
+        $answer->lose(AnswerFailure::WORKER_LOST, $streamed->parts(), $this->translator->trans('client_tool_not_run', [], 'chat', $locale), $this->clock->now());
         $conversation->endAnswer($answer);
         $conversation->touch($this->clock->now());
 
