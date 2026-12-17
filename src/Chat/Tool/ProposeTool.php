@@ -117,7 +117,7 @@ final readonly class ProposeTool implements ToolInterface
             'target' => $route->target,
             'preview' => $preview,
             'next' => self::NEXT,
-        ], ChatProposals::card($proposal, $write, $preview));
+        ], ChatProposals::approval($proposal, $write, $preview));
     }
 
     /**

@@ -52,7 +52,7 @@ final readonly class StopMessageProcessor implements ProcessorInterface
 
     private function endQueued(ConversationMessage $answer, string $notRun): void
     {
-        $answer->finish(ConversationMessageStatus::Interrupted, null, ConversationMessage::withPendingCallsNotRun($answer->getPartsAsSent(), $notRun), $answer->getTurnRecord() ?? [], new TokenSpend(), $answer->getReads());
+        $answer->finish(ConversationMessageStatus::Interrupted, null, ConversationMessage::withPendingCallsNotRun($answer->getPartsAsSent(), $notRun), $answer->getTurnRecord() ?? [], new TokenSpend());
         $answer->getConversation()->endAnswer($answer);
 
         $outcome = new AnswerOutcome();

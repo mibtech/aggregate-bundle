@@ -88,9 +88,9 @@ final readonly class ApplyProposalProcessor implements ProcessorInterface
         if (null === $part) {
             return $this->refuse(null === $message->getStatus() ? self::ANSWER_IN_PROGRESS : self::UNKNOWN_PROPOSAL, null, null, $locale);
         }
-        // The card names the proposal, and the proposal names its conversation: a card copied into
+        // The part names the proposal, and the proposal names its conversation: a part copied into
         // another conversation applies nothing.
-        $proposal = $this->store->find((string) $part['id']);
+        $proposal = $this->store->find((string) $part['approval']['id']);
         if (null === $proposal || $proposal->conversationId !== $message->getConversation()->getId()) {
             return $this->refuse(self::UNKNOWN_PROPOSAL, null, null, $locale);
         }
@@ -100,13 +100,13 @@ final readonly class ApplyProposalProcessor implements ProcessorInterface
             $refusal = WriteProposalStatus::Applied === $this->store->find($proposal->reference)?->status ? self::ALREADY_APPLIED : self::BEING_APPLIED;
         }
         if (null !== $refusal) {
-            return $this->refuse($refusal, null, $this->proposals->live($part), $locale);
+            return $this->refuse($refusal, null, $this->proposals->live($part, $locale), $locale);
         }
 
         [$refusal, $detail] = $this->runAsThePerson($proposal);
-        $card = $this->proposals->live($part);
+        $shown = $this->proposals->live($part, $locale);
 
-        return null === $refusal ? new JsonResponse($card) : $this->refuse($refusal, $detail, $card, $locale);
+        return null === $refusal ? new JsonResponse($shown) : $this->refuse($refusal, $detail, $shown, $locale);
     }
 
     private function refusalBeforeClaim(WriteProposal $proposal): ?string
@@ -203,11 +203,11 @@ final readonly class ApplyProposalProcessor implements ProcessorInterface
         return LeanRows::of(null !== $read && $read->getStatusCode() < 400 ? $this->reader->body($read) : $written);
     }
 
-    /** @param array<string, mixed>|null $card */
-    private function refuse(string $reason, ?string $detail, ?array $card, ?string $locale): Response
+    /** @param array<string, mixed>|null $part */
+    private function refuse(string $reason, ?string $detail, ?array $part, ?string $locale): Response
     {
         $detail = \in_array($reason, self::WORDED_BY_RESOURCE, true) && null !== $detail ? $detail : $this->translator->trans('proposal.'.$reason, [], 'chat', $locale);
 
-        return ChatRefusal::response(self::STATUS[$reason] ?? Response::HTTP_CONFLICT, 'proposal.'.$reason, $detail, null === $card ? [] : ['proposal' => $card]);
+        return ChatRefusal::response(self::STATUS[$reason] ?? Response::HTTP_CONFLICT, 'proposal.'.$reason, $detail, null === $part ? [] : ['proposal' => $part]);
     }
 }

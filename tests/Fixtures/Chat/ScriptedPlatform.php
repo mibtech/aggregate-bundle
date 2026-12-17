@@ -4,6 +4,7 @@ namespace Mibtech\FoundryBundle\Tests\Fixtures\Chat;
 
 use Mibtech\FoundryBundle\Chat\ChatStream;
 use Symfony\AI\Platform\Exception\MaxOutputTokensException;
+use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Message\UserMessage;
@@ -14,7 +15,9 @@ use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Result\DeferredResult;
 use Symfony\AI\Platform\Result\InMemoryRawResult;
 use Symfony\AI\Platform\Result\ResultInterface;
+use Symfony\AI\Platform\Result\Stream\Delta\DeltaInterface;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ThinkingDelta;
 use Symfony\AI\Platform\Result\StreamResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -30,11 +33,13 @@ final class ScriptedPlatform implements PlatformInterface
 
     public const string TITLE = 'Scripted title';
 
+    private static int $busyCalls = 0;
+
     public function invoke(string|Model $model, array|string|object $input, array $options = []): DeferredResult
     {
         \assert($input instanceof MessageBag);
         $name = $model instanceof Model ? $model->getName() : $model;
-        $result = self::TITLE_MODEL === $name ? new TextResult(self::TITLE) : self::answer($input);
+        $result = self::TITLE_MODEL === $name ? new TextResult(self::TITLE) : self::answer($input, $options);
         $result->getMetadata()->add('token_usage', new TokenUsage(promptTokens: 100, completionTokens: 10, model: $name));
 
         return new DeferredResult(new MockResultConverter(), new InMemoryRawResult(object: $result), $options);
@@ -45,13 +50,16 @@ final class ScriptedPlatform implements PlatformInterface
         return new FallbackModelCatalog();
     }
 
-    private static function answer(MessageBag $messages): ResultInterface
+    /** @param array<string, mixed> $options */
+    private static function answer(MessageBag $messages, array $options): ResultInterface
     {
         $all = $messages->getMessages();
         $last = end($all);
         [$scenario, $argument] = self::scenarioOf($messages) + [1 => ''];
         if ($last instanceof ToolCallMessage) {
-            return self::stream([$scenario.': ', (string) $last->asText()]);
+            return 'steps' === $scenario
+                ? self::stream(array_map(static fn (int $i): string => "w$i ", range(1, 20)), pauseMicroseconds: 100_000)
+                : self::stream([$scenario.': ', (string) $last->asText()]);
         }
 
         return match ($scenario) {
@@ -59,6 +67,16 @@ final class ScriptedPlatform implements PlatformInterface
             'read' => new ToolCallResult([new ToolCall('call_read', 'get_item', ['iri' => $argument])]),
             'filter' => new ToolCallResult([new ToolCall('call_filter', 'query_collection', ['resource' => 'contacts', 'params' => ['email' => $argument]])]),
             'propose' => new ToolCallResult([new ToolCall('call_propose', 'propose', ['resource' => 'tickets', 'operation' => 'create', 'payload' => ['title' => $argument]])]),
+            'steps' => new ToolCallResult([new ToolCall('call_list', 'list_resources', [])]),
+            'busy' => 0 === self::$busyCalls++
+                ? self::stream([new ThinkingDelta('Waiting.')], cut: new RateLimitExceededException(0))
+                : self::stream([new ThinkingDelta('Waiting.'), 'Ready.']),
+            'thinkcut' => self::goOns($messages) < 2
+                ? self::stream([new ThinkingDelta('Still thinking. ')], cut: new MaxOutputTokensException('Cut at the output limit.'))
+                : self::stream(['Done.']),
+            'think' => ChatStream::THINKING === ($options['thinking'] ?? null)
+                ? self::stream([new ThinkingDelta('Looking '), new ThinkingDelta('at it.'), new TextDelta('Done.')])
+                : new TextResult('No reasoning was asked for.'),
             'pick' => new ToolCallResult([new ToolCall('call_pick', 'pick_color', ['palette' => []])]),
             'slow' => self::stream(array_map(static fn (int $i): string => "w$i ", range(1, 40)), pauseMicroseconds: 100_000),
             'cut' => $last instanceof UserMessage && ChatStream::GO_ON === $last->asText()
@@ -66,6 +84,11 @@ final class ScriptedPlatform implements PlatformInterface
                 : self::stream(['The start'], cut: new MaxOutputTokensException('Cut at the output limit.')),
             default => new TextResult('Unknown scenario.'),
         };
+    }
+
+    private static function goOns(MessageBag $messages): int
+    {
+        return \count(array_filter($messages->getMessages(), static fn ($message): bool => $message instanceof UserMessage && ChatStream::GO_ON === $message->asText()));
     }
 
     /**
@@ -86,13 +109,13 @@ final class ScriptedPlatform implements PlatformInterface
         return [''];
     }
 
-    /** @param list<string> $texts */
-    private static function stream(array $texts, int $pauseMicroseconds = 0, ?\Throwable $cut = null): StreamResult
+    /** @param list<string|DeltaInterface> $deltas */
+    private static function stream(array $deltas, int $pauseMicroseconds = 0, ?\Throwable $cut = null): StreamResult
     {
-        return new StreamResult((static function () use ($texts, $pauseMicroseconds, $cut): \Generator {
-            foreach ($texts as $text) {
+        return new StreamResult((static function () use ($deltas, $pauseMicroseconds, $cut): \Generator {
+            foreach ($deltas as $delta) {
                 usleep($pauseMicroseconds);
-                yield new TextDelta($text);
+                yield \is_string($delta) ? new TextDelta($delta) : $delta;
             }
             if (null !== $cut) {
                 throw $cut;

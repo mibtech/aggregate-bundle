@@ -22,7 +22,6 @@ use Mibtech\FoundryBundle\Chat\State\RegenerateProcessor;
 use Mibtech\FoundryBundle\Chat\State\SelectMessageProcessor;
 use Mibtech\FoundryBundle\Chat\State\SendMessageProcessor;
 use Mibtech\FoundryBundle\Chat\State\StopMessageProcessor;
-use Mibtech\FoundryBundle\Chat\Write\ChatProposals;
 use Mibtech\FoundryBundle\Chat\Write\WriteOperation;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
@@ -104,7 +103,7 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
     description: self::APPLY_DESCRIPTION,
     openapi: new OpenApiOperation(
         responses: [
-            '200' => new OpenApiResponse('The `data-proposal` part, applied: `data.status` is `applied` and `data.outcome.applied` the record read back.'),
+            '200' => new OpenApiResponse('The `propose` part, applied: `state` is `output-available` and `output.applied` the record read back.'),
             '403' => new OpenApiResponse('`proposal.denied`: your rights no longer allow it. `proposal.not_offered`: the chat no longer offers this write.'),
             '404' => new OpenApiResponse('`proposal.unknown_proposal`: the message holds no such proposal. `proposal.not_found`: the record is gone.'),
             '409' => new OpenApiResponse('`proposal.already_applied`, `proposal.already_failed`, `proposal.being_applied`, `proposal.stale` (the record changed since the preview), `proposal.conflict`, `proposal.answer_in_progress`.'),
@@ -130,7 +129,7 @@ class ConversationMessage
 
     private const string SEND_DESCRIPTION = 'Send a message; the answer is written in the background and streams back on the same response as server-sent events in the Vercel AI SDK UI message stream protocol, version 1. A transient `data-status` part `{queued: true}` says the answer waits for a free worker, `{queued: false}` that it started. A closed connection leaves the answer running: follow it again at `GET /conversations/{id}/stream`. Tools declared in `clientTools` are the client\'s: a call to one streams as `tool-input-available` (`dynamic: true`) and the answer ends `awaiting_client`; send their `toolOutputs` instead of text and the same answer resumes.';
 
-    private const string APPLY_DESCRIPTION = 'Apply a change one of your answers proposed (a `data-proposal` part, named by its `id`): once, as you, with your rights at this moment, only while the record is as previewed and before `expiresAt`. Answers the part with what became of it; a refusal is a problem whose `reason` is `proposal.<code>`, with the part as it now stands in `proposal`.';
+    private const string APPLY_DESCRIPTION = 'Apply a change one of your answers proposed (a `propose` part awaiting approval, named by its `approval.id`): once, as you, with your rights at this moment, only while the record is as previewed and before `approval.descriptor.expiresAt`. Answers the part with what became of it; a refusal is a problem whose `reason` is `proposal.<code>`, with the part as it now stands in `proposal`.';
 
     private const string REGENERATE_DESCRIPTION = 'Answer one of your questions again, or edit it with `text`: a new version of the question, or of its answer, is written and shown, and the earlier versions stay.';
 
@@ -139,6 +138,14 @@ class ConversationMessage
     public const string TOOL_DONE = 'output-available';
 
     public const string TOOL_FAILED = 'output-error';
+
+    public const string TOOL_APPROVAL_REQUESTED = 'approval-requested';
+
+    public const string TOOL_APPROVAL_RESPONDED = 'approval-responded';
+
+    public const string TOOL_DENIED = 'output-denied';
+
+    public const string PART_DONE = 'done';
 
     private const array TOOL_VALUES = ['input', 'output'];
 
@@ -167,55 +174,48 @@ class ConversationMessage
     /** @var list<array<string, mixed>> */
     #[ORM\Column(type: Types::JSON)]
     #[Groups([self::READ])]
-    #[ApiProperty(schema: [
-        'type' => 'array',
-        'items' => [
-            'type' => 'object',
-            'properties' => [
-                'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value, ConversationMessagePartType::Proposal->value]],
-                'text' => ['type' => 'string'],
-                'toolCallId' => ['type' => 'string'],
-                'toolName' => ['type' => 'string'],
-                'state' => ['type' => 'string', 'enum' => [self::TOOL_AWAITING, self::TOOL_DONE, self::TOOL_FAILED]],
-                'input' => ['type' => 'object'],
-                'output' => new \ArrayObject(),
-                'errorText' => ['type' => 'string'],
-                'id' => ['type' => 'string', 'description' => 'A data-proposal: its proposal reference.'],
-                'data' => [
-                    'type' => 'object',
-                    'description' => 'A data-proposal: the change as previewed, and what became of it, read now.',
-                    'properties' => [
-                        'proposal' => ['type' => 'string'],
-                        'operation' => ['type' => 'string'],
-                        'kind' => ['type' => 'string', 'enum' => [WriteOperation::CREATE, WriteOperation::UPDATE, WriteOperation::DELETE, WriteOperation::ACTION]],
-                        'target' => ['type' => ['string', 'null']],
-                        'preview' => ['type' => 'object', 'properties' => ['before' => ['type' => ['object', 'null']], 'after' => ['type' => ['object', 'null']], 'effect' => ['type' => ['string', 'null']]]],
-                        'expiresAt' => ['type' => 'string', 'format' => 'date-time'],
-                        'status' => ['type' => 'string', 'enum' => [ChatProposals::PENDING, ChatProposals::APPLYING, ChatProposals::APPLIED, ChatProposals::FAILED, ChatProposals::EXPIRED]],
-                        'outcome' => ['type' => ['object', 'null'], 'description' => 'applied: {applied: the record read back}; failed: {reason}; otherwise null.'],
-                    ],
-                ],
-            ],
-            'required' => ['type'],
-        ],
-    ])]
-    private array $parts = [];
-
-    /** @var list<array{tool: string, resource: string, url: string}> */
-    #[ORM\Column(type: Types::JSON, options: ['default' => '[]'])]
-    #[Groups([self::READ])]
     #[ApiProperty(
-        description: 'What the answer read through the chat\'s tools, in order: the API call of each read (relative, without paging), for a client to open in its own screens.',
+        description: 'The message as an AI SDK UIMessage\'s parts. Each tool call of an answer is a `dynamic-tool` part; a proposed change is the `propose` call awaiting approval, shown with what became of it, read now.',
         schema: [
             'type' => 'array',
             'items' => [
                 'type' => 'object',
-                'properties' => ['tool' => ['type' => 'string'], 'resource' => ['type' => 'string'], 'url' => ['type' => 'string']],
-                'required' => ['tool', 'resource', 'url'],
+                'properties' => [
+                    'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::Reasoning->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value]],
+                    'id' => ['type' => 'string'],
+                    'text' => ['type' => 'string', 'description' => 'A text, or a reasoning: a summary of what the model thought.'],
+                    'toolCallId' => ['type' => 'string'],
+                    'toolName' => ['type' => 'string'],
+                    'state' => ['type' => 'string', 'enum' => [self::PART_DONE, self::TOOL_AWAITING, self::TOOL_APPROVAL_REQUESTED, self::TOOL_APPROVAL_RESPONDED, self::TOOL_DONE, self::TOOL_FAILED, self::TOOL_DENIED]],
+                    'input' => ['type' => 'object'],
+                    'output' => new \ArrayObject(['description' => 'A read: its `resource` and `url`, the API call it made. A proposed change applied: `{applied: the record read back}`.']),
+                    'errorText' => ['type' => 'string'],
+                    'approval' => [
+                        'type' => 'object',
+                        'description' => 'A proposed change: `id` names it at apply; `descriptor` is the change as previewed.',
+                        'properties' => [
+                            'id' => ['type' => 'string'],
+                            'approved' => ['type' => 'boolean'],
+                            'reason' => ['type' => 'string'],
+                            'descriptor' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'operation' => ['type' => 'string'],
+                                    'kind' => ['type' => 'string', 'enum' => [WriteOperation::CREATE, WriteOperation::UPDATE, WriteOperation::DELETE, WriteOperation::ACTION]],
+                                    'target' => ['type' => ['string', 'null']],
+                                    'preview' => ['type' => 'object', 'properties' => ['before' => ['type' => ['object', 'null']], 'after' => ['type' => ['object', 'null']], 'effect' => ['type' => ['string', 'null']]]],
+                                    'expiresAt' => ['type' => 'string', 'format' => 'date-time'],
+                                ],
+                            ],
+                        ],
+                        'required' => ['id'],
+                    ],
+                ],
+                'required' => ['type'],
             ],
         ],
     )]
-    private array $reads = [];
+    private array $parts = [];
 
     /** @var list<array<string, mixed>>|null */
     #[ORM\Column(type: Types::JSON, nullable: true)]
@@ -339,7 +339,7 @@ class ConversationMessage
 
     public function getText(): string
     {
-        return implode('', array_column($this->parts, 'text'));
+        return implode('', array_column(array_filter($this->parts, static fn (array $part): bool => ConversationMessagePartType::Text->value === $part['type']), 'text'));
     }
 
     /** @return list<array<string, mixed>>|null */
@@ -351,8 +351,8 @@ class ConversationMessage
     /** @return array<string, mixed>|null */
     public function proposalPart(string $reference): ?array
     {
-        foreach ($this->parts as $part) {
-            if (ConversationMessagePartType::Proposal->value === $part['type'] && $reference === ($part['id'] ?? null)) {
+        foreach ($this->getParts() as $part) {
+            if ($reference === ($part['approval']['id'] ?? null)) {
                 return $part;
             }
         }
@@ -371,11 +371,10 @@ class ConversationMessage
     }
 
     /**
-     * @param list<array<string, mixed>>                               $parts
-     * @param list<array<string, mixed>>                               $turnRecord
-     * @param list<array{tool: string, resource: string, url: string}> $reads
+     * @param list<array<string, mixed>> $parts
+     * @param list<array<string, mixed>> $turnRecord
      */
-    public function finish(ConversationMessageStatus $status, ?string $errorCode, array $parts, array $turnRecord, TokenSpend $usage, array $reads = []): void
+    public function finish(ConversationMessageStatus $status, ?string $errorCode, array $parts, array $turnRecord, TokenSpend $usage): void
     {
         if ((ConversationMessageStatus::Failed === $status) !== (null !== $errorCode)) {
             throw new \LogicException('An answer has an error code exactly when it failed.');
@@ -389,13 +388,6 @@ class ConversationMessage
         $this->errorCode = $errorCode;
         $this->parts = array_map(self::storedPart(...), $parts);
         $this->turnRecord = $turnRecord;
-        $this->reads = $reads;
-    }
-
-    /** @return list<array{tool: string, resource: string, url: string}> */
-    public function getReads(): array
-    {
-        return $this->reads;
     }
 
     public function awaitsClient(): bool
@@ -454,7 +446,7 @@ class ConversationMessage
      */
     public static function settled(array $part, mixed $output, ?string $errorText): array
     {
-        return (null === $errorText ? ['state' => self::TOOL_DONE, 'output' => $output] : ['state' => self::TOOL_FAILED, 'errorText' => $errorText]) + $part;
+        return array_replace($part, null === $errorText ? ['state' => self::TOOL_DONE, 'output' => $output] : ['state' => self::TOOL_FAILED, 'errorText' => $errorText]);
     }
 
     public function start(\DateTimeImmutable $now): void
@@ -474,17 +466,15 @@ class ConversationMessage
     }
 
     /**
-     * @param list<array<string, mixed>>                               $parts what its lost run had streamed, as sent
-     * @param list<array{tool: string, resource: string, url: string}> $reads
+     * @param list<array<string, mixed>> $parts what its lost run had streamed, as sent
      */
-    public function lose(string $errorCode, array $parts, array $reads, string $notRun, \DateTimeImmutable $now): void
+    public function lose(string $errorCode, array $parts, string $notRun, \DateTimeImmutable $now): void
     {
         if (null === $this->status) {
             $this->stopRequestedAt ??= $now;
             $this->status = ConversationMessageStatus::Failed;
             $this->errorCode = $errorCode;
             $this->parts = array_map(self::storedPart(...), self::withPendingCallsNotRun($parts, $notRun));
-            $this->reads = $reads;
         }
     }
 
@@ -621,7 +611,7 @@ class ConversationMessage
     /**
      * @param array<string, mixed> $part
      */
-    private static function isPendingToolCall(array $part): bool
+    public static function isPendingToolCall(array $part): bool
     {
         return ConversationMessagePartType::DynamicTool->value === $part['type'] && self::TOOL_AWAITING === $part['state'];
     }

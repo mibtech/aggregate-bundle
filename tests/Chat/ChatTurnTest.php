@@ -43,7 +43,7 @@ final class ChatTurnTest extends ChatServerTestCase
         self::assertSame(ScriptedPlatform::TITLE, $this->eventually(fn (): mixed => $this->read($start['conversation'])['title']), 'the worker titles the conversation after its first answer');
         $answer = $this->read($start['message']);
         self::assertSame('complete', $answer['status']);
-        self::assertSame([['type' => 'step-start'], ['type' => 'text', 'text' => 'Hello there.']], $answer['parts']);
+        self::assertSame([['type' => 'step-start'], ['type' => 'text', 'text' => 'Hello there.', 'state' => 'done']], $answer['parts']);
         self::assertSame(['model' => ScriptedPlatform::CHAT_MODEL, 'input' => 200, 'output' => 20, 'cached' => 0], $answer['tokenUsage'], 'the answer and its title');
         self::assertSame($start['userMessage'], $answer['parent']);
     }
@@ -59,38 +59,108 @@ final class ChatTurnTest extends ChatServerTestCase
         self::assertStringContainsString($pseudonym, self::text($parts));
         self::assertStringNotContainsString('lina@example.com', $raw);
         self::assertStringNotContainsString('+212600000000', $raw);
-        $activity = array_values(array_filter($parts, static fn (array $part): bool => 'data-tool-activity' === $part['type']));
-        self::assertSame(['running', 'done'], array_column(array_column($activity, 'data'), 'state'));
-        self::assertSame('Opening a record', $activity[0]['data']['label']);
-        self::assertSame('/contacts/'.$this->lina->id, $activity[1]['data']['url']);
+        $iri = '/contacts/'.$this->lina->id;
+        self::assertSame([
+            ['type' => 'tool-input-start', 'toolCallId' => 'call_read', 'toolName' => 'get_item', 'dynamic' => true],
+            ['type' => 'tool-input-available', 'toolCallId' => 'call_read', 'toolName' => 'get_item', 'input' => ['iri' => $iri], 'dynamic' => true],
+            ['type' => 'tool-output-available', 'toolCallId' => 'call_read', 'output' => ['resource' => 'contacts', 'url' => $iri], 'dynamic' => true],
+        ], self::toolChunks($parts), 'a step streams as the standard tool chunks; a read\'s output is the API call it made');
 
         $answerId = (int) basename($parts[0]['messageMetadata']['message']);
         $stored = (string) self::em()->getConnection()->fetchOne('SELECT turn_record::text || parts::text FROM conversation_message WHERE id = ?', [$answerId]);
         self::assertStringContainsString($pseudonym, $stored);
         self::assertStringNotContainsString('lina@example.com', $stored);
-        self::assertSame([['tool' => 'get_item', 'resource' => 'contacts', 'url' => '/contacts/'.$this->lina->id]], $this->read('/conversation_messages/'.$answerId)['reads']);
+        $answer = $this->read('/conversation_messages/'.$answerId);
+        self::assertArrayNotHasKey('reads', $answer);
+        self::assertSame(
+            ['type' => 'dynamic-tool', 'toolCallId' => 'call_read', 'toolName' => 'get_item', 'state' => 'output-available', 'input' => ['iri' => $iri], 'output' => ['resource' => 'contacts', 'url' => $iri]],
+            $answer['parts'][1],
+            'the stored answer holds the step as the AI SDK builds it from the stream',
+        );
+    }
+
+    public function testAFailedStepAndAStepThatReadsNothingAreKeptInTheAnswer(): void
+    {
+        $failed = SseReader::parts($this->reader($this->send('filter lina@example.com', 'fr'))->read())[0]['messageMetadata']['message'];
+        $listed = SseReader::parts($this->reader($this->send('steps'))->read())[0]['messageMetadata']['message'];
+
+        $step = self::tools($this->read($failed)['parts'])[0];
+        self::assertSame(['query_collection', 'output-error'], [$step['toolName'], $step['state']]);
+        self::assertStringContainsString('Ce filtre prend le pseudonyme', $step['errorText'], 'the error is in the answer\'s language');
+        self::assertSame(
+            [['type' => 'dynamic-tool', 'toolCallId' => 'call_list', 'toolName' => 'list_resources', 'state' => 'output-available', 'input' => [], 'output' => null]],
+            self::tools($this->read($listed)['parts']),
+        );
+    }
+
+    public function testRejoiningAnAnswerReplaysItsSteps(): void
+    {
+        $reader = $this->reader($this->send('steps'));
+        $seen = $reader->read(self::afterDeltas(1));
+        $conversation = SseReader::parts($seen)[0]['messageMetadata']['conversation'];
+
+        $rejoined = SseReader::parts($this->reader($this->request('GET', $conversation.'/stream', self::ANA))->read());
+        $reader->read();
+
+        self::assertSame(['tool-input-start', 'tool-input-available', 'tool-output-available'], array_column(self::toolChunks($rejoined), 'type'));
+        self::assertSame(['call_list'], array_values(array_unique(array_column(self::toolChunks($rejoined), 'toolCallId'))));
+    }
+
+    public function testTheModelsReasoningStreamsAndIsKeptWithTheAnswer(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('think'))->read()));
+
+        self::assertSame(['start', 'start-step', 'reasoning-start', 'reasoning-delta', 'reasoning-delta', 'reasoning-end', 'text-start', 'text-delta', 'text-end', 'finish-step', 'message-metadata', 'finish'], array_column($parts, 'type'), 'the chat asks for the reasoning as a summary');
+        self::assertSame('Done.', self::text($parts));
+        self::assertSame(
+            [['type' => 'step-start'], ['type' => 'reasoning', 'id' => 'r0', 'text' => 'Looking at it.', 'state' => 'done'], ['type' => 'text', 'text' => 'Done.', 'state' => 'done']],
+            $this->read($parts[0]['messageMetadata']['message'])['parts'],
+        );
+    }
+
+    public function testAnAnswerThatAlreadyStreamedReasoningIsNotRetried(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('busy'))->read()));
+
+        self::assertSame(['status' => 'failed', 'errorCode' => 'chat.provider_failed'], array_intersect_key(end($parts)['messageMetadata'], ['status' => 0, 'errorCode' => 0]));
+        $stored = $this->read($parts[0]['messageMetadata']['message'])['parts'];
+        self::assertCount(1, array_keys(array_column($stored, 'type'), 'reasoning'), 'a retry would stream the reasoning twice');
+    }
+
+    public function testACutAfterReasoningOnlyStillCountsAsProgress(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('thinkcut'))->read()));
+
+        self::assertSame('Done.', self::text($parts));
+        self::assertSame(['status' => 'complete'], end($parts)['messageMetadata']);
     }
 
     public function testAProposalStreamsAsACardThatOnlyThePersonApplies(): void
     {
         $parts = self::visible(SseReader::parts($this->reader($this->send('propose Printer jam'))->read()));
 
-        $cards = array_values(array_filter($parts, static fn (array $part): bool => 'data-proposal' === $part['type']));
-        self::assertCount(1, $cards);
-        [$card] = $cards;
-        self::assertSame($card['id'], $card['data']['proposal']);
-        self::assertSame(['tickets.create', 'create', null, 'pending', null], [$card['data']['operation'], $card['data']['kind'], $card['data']['target'], $card['data']['status'], $card['data']['outcome']]);
-        self::assertSame('Printer jam', $card['data']['preview']['after']['title']);
-        self::assertNotFalse(\DateTimeImmutable::createFromFormat(\DATE_ATOM, $card['data']['expiresAt']));
+        $requests = array_values(array_filter($parts, static fn (array $part): bool => 'tool-approval-request' === $part['type']));
+        self::assertCount(1, $requests);
+        [$request] = $requests;
+        self::assertSame(['tool-input-start', 'tool-input-available', 'tool-approval-request'], array_column(self::toolChunks($parts), 'type'), 'the proposed change awaits the person, with no output');
+        self::assertSame('call_propose', $request['toolCallId']);
+        $descriptor = $request['approvalDescriptor'];
+        self::assertSame(['tickets.create', 'create', null], [$descriptor['operation'], $descriptor['kind'], $descriptor['target']]);
+        self::assertSame('Printer jam', $descriptor['preview']['after']['title']);
+        self::assertNotFalse(\DateTimeImmutable::createFromFormat(\DATE_ATOM, $descriptor['expiresAt']));
         self::assertSame(['status' => 'complete'], end($parts)['messageMetadata']);
         self::assertSame(0, (int) self::em()->getConnection()->fetchOne('SELECT count(*) FROM ticket'), 'the model proposes, it never writes');
 
         $answer = $parts[0]['messageMetadata']['message'];
-        $stored = array_values(array_filter($this->read($answer)['parts'], static fn (array $part): bool => 'data-proposal' === $part['type']));
-        self::assertSame([$card], $stored, 'the stored answer shows the card as streamed');
+        $stored = self::tools($this->read($answer)['parts']);
+        self::assertSame(
+            [['type' => 'dynamic-tool', 'toolCallId' => 'call_propose', 'toolName' => 'propose', 'state' => 'approval-requested', 'input' => ['resource' => 'tickets', 'operation' => 'create', 'payload' => ['title' => 'Printer jam']], 'approval' => ['id' => $request['approvalId'], 'descriptor' => $descriptor]]],
+            $stored,
+            'the stored answer awaits approval as streamed',
+        );
 
-        $applied = $this->request('POST', $answer.'/apply', self::ANA, ['proposal' => $card['id']], ['Accept' => 'application/ld+json'])->toArray();
-        self::assertSame('applied', $applied['data']['status']);
+        $applied = $this->request('POST', $answer.'/apply', self::ANA, ['proposal' => $request['approvalId']], ['Accept' => 'application/ld+json'])->toArray();
+        self::assertSame(['output-available', true], [$applied['state'], $applied['approval']['approved']]);
         self::assertSame(['Printer jam', self::ANA], self::em()->getConnection()->fetchNumeric('SELECT title, opened_by FROM ticket'));
     }
 
@@ -167,8 +237,6 @@ final class ChatTurnTest extends ChatServerTestCase
         $parts = self::visible(SseReader::parts($this->reader($this->send('filter lina@example.com', 'fr'))->read()));
 
         self::assertStringContainsString('Ce filtre prend le pseudonyme', self::text($parts), 'a tool refusal is translated for the request');
-        $activity = array_values(array_filter($parts, static fn (array $part): bool => 'data-tool-activity' === $part['type']));
-        self::assertSame('Lecture des enregistrements', $activity[0]['data']['label']);
     }
 
     public function testAnAnswerCutAtTheOutputLimitGoesOnInTheSameStep(): void
@@ -238,6 +306,26 @@ final class ChatTurnTest extends ChatServerTestCase
     private static function visible(array $parts): array
     {
         return array_values(array_filter($parts, static fn (array $part): bool => 'data-status' !== $part['type']));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $parts
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function toolChunks(array $parts): array
+    {
+        return array_values(array_filter($parts, static fn (array $part): bool => str_starts_with($part['type'], 'tool-')));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $parts
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function tools(array $parts): array
+    {
+        return array_values(array_filter($parts, static fn (array $part): bool => 'dynamic-tool' === $part['type']));
     }
 
     /** @param list<array<string, mixed>> $parts */

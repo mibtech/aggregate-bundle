@@ -28,9 +28,9 @@ final class ChatToolbox implements ToolboxInterface
     private array $clientCalls = [];
 
     /**
-     * @param list<ClientToolDeclaration>                         $clientTools
-     * @param \Closure(ToolCall, ToolStep, ?ChatToolResult): void $onToolStep
-     * @param \Closure(ToolCall, \stdClass): void                 $onClientCall
+     * @param list<ClientToolDeclaration>               $clientTools
+     * @param \Closure(ToolCall, ?ChatToolResult): void $onToolStep   the call, then its result
+     * @param \Closure(ToolCall, \stdClass): void       $onClientCall
      */
     public function __construct(
         private readonly Toolbox $toolbox,
@@ -72,9 +72,9 @@ final class ChatToolbox implements ToolboxInterface
             return new ToolResult($toolCall, '');
         }
 
-        ($this->onToolStep)($toolCall, ToolStep::Running, null);
+        ($this->onToolStep)($toolCall, null);
         $result = $this->call($toolCall);
-        ($this->onToolStep)($toolCall, ToolStep::Done, $result);
+        ($this->onToolStep)($toolCall, $result);
 
         return new ToolResult($toolCall, $result->text);
     }

@@ -151,7 +151,7 @@ return static function (ContainerConfigurator $container): void {
         ->args([service('doctrine.orm.entity_manager'), service('clock'), param('mibtech_foundry.chat.tools.proposal_ttl')]);
 
     $services->set(ChatProposals::class)
-        ->args([service(WriteProposalStore::class), service('clock')]);
+        ->args([service(WriteProposalStore::class), service('clock'), service('translator')]);
 
     $services->set(DryRun::class)
         ->decorate('api_platform.state_processor.locator')

@@ -43,14 +43,28 @@ final class ChatMaintenanceTest extends FoundryApiTestCase
         $conversation->startAnswer($answer, $now);
         $answer->start($now->modify('-10 minutes'));
         self::em()->flush();
+        $sent = self::service(ConversationMessageEventRepository::class);
+        foreach ([
+            ['type' => 'start-step'],
+            ['type' => 'tool-input-start', 'toolCallId' => 'call_read', 'toolName' => 'get_item', 'dynamic' => true],
+            ['type' => 'tool-input-available', 'toolCallId' => 'call_read', 'toolName' => 'get_item', 'input' => ['iri' => '/contacts/1'], 'dynamic' => true],
+        ] as $part) {
+            $sent->append((int) $answer->getId(), json_encode($part, \JSON_THROW_ON_ERROR), $now);
+        }
 
         self::service(ReapLostAnswers::class)();
 
         self::em()->refresh($answer);
         self::assertSame('failed', $answer->getStatus()?->value);
         self::assertSame('chat.worker_lost', $answer->getErrorCode());
-        $events = array_column(self::service(ConversationMessageEventRepository::class)->after((int) $answer->getId(), 0), 'data');
-        self::assertSame('La réponse a été interrompue sur le serveur. Reposez la question.', json_decode($events[0], true)['errorText'], 'in the language of the question');
+        $events = array_map(static fn (string $data): mixed => json_decode($data, true), array_slice(array_column($sent->after((int) $answer->getId(), 0), 'data'), 3));
+        self::assertSame(
+            ['type' => 'tool-output-error', 'toolCallId' => 'call_read', 'errorText' => 'Non terminé : la réponse s’est arrêtée avant.', 'dynamic' => true],
+            $events[0],
+            'a step its worker never ended ends for the client following the answer too',
+        );
+        self::assertSame('La réponse a été interrompue sur le serveur. Reposez la question.', $events[1]['errorText'], 'in the language of the question');
+        self::assertSame(['output-error', 'Non terminé : la réponse s’est arrêtée avant.'], [$answer->getParts()[1]['state'], $answer->getParts()[1]['errorText']]);
     }
 
     public function testBothTasksRunOnTheChatSchedule(): void

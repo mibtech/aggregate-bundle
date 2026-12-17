@@ -139,9 +139,9 @@ Off by default. Enable it with the entity of the people who chat and the model t
 mibtech_foundry:
     chat:
         user_class: App\Entity\User
-        model: claude-sonnet-4-6
+        model: claude-sonnet-5-5
         # access_expression: "is_granted('chat:use')"
-        # platform: mibtech_foundry.chat.anthropic_platform   # any Symfony AI platform service
+        # platform: mibtech_foundry.chat.anthropic_platform   # an Anthropic platform with a Claude 4.6 or later model: the chat asks for summarized adaptive thinking
         # title_model: ~                                      # the chat's model when null
         # system_prompt: ...
         # languages: { en: English, fr: French, ar: Arabic }  # the locales an answer may be written in
@@ -204,11 +204,11 @@ The tools read through the `http_kernel` service, not the Kernel: in a Messenger
 
 ### Writes
 
-The model never writes. `propose` runs the write through its real route as a dry run, as the person: the security, deserialization and validation run, and the operation's processor, the step that persists, dispatches or calls out, is skipped. Anything else the route wrote is rolled back, and the entity manager is cleared. A refusal (no right, an invalid value, a conflict) is the tool's result. An accepted dry run is stored as a proposal for `proposal_ttl` seconds, bound to the conversation and its owner, and streams as a card the person applies.
+The model never writes. `propose` runs the write through its real route as a dry run, as the person: the security, deserialization and validation run, and the operation's processor, the step that persists, dispatches or calls out, is skipped. Anything else the route wrote is rolled back, and the entity manager is cleared. A refusal (no right, an invalid value, a conflict) is the tool's result. An accepted dry run is stored as a proposal for `proposal_ttl` seconds, bound to the conversation and its owner, and streams as the `propose` call awaiting the person's approval.
 
 `list_resources` with `resource` lists the writes the person may propose on it, named `<resource>.<operation>` (create, update, delete, or an action named by the path after the record), with the fields each takes, and those a project excluded, with the reason. A field marked `#[Sensitive]` is never offered and is refused in a payload: the chat would set a value the person never saw. A relation takes an @id only, never a record written through it.
 
-The person applies a card with `POST /conversation_messages/{id}/apply`. The write runs once, as the person with their rights at that moment, and only while the record is as previewed and the proposal has not expired. The chat never reaches that route.
+The person applies it with `POST /conversation_messages/{id}/apply`. The write runs once, as the person with their rights at that moment, and only while the record is as previewed and the proposal has not expired. The chat never reaches that route.
 
 ### Routes
 
@@ -226,28 +226,39 @@ Each route is the access expression's and the owner's only: another person's con
 | `POST /conversation_messages/{id}/stop` | Stops an answer being written; a queued one ends at once. |
 | `POST /conversation_messages/{id}/regenerate` | Answers a question again, or a new version of it with `text`. |
 | `POST /conversation_messages/{id}/select` | Shows another version of a message. Pending proposals of the messages no longer shown expire. |
-| `POST /conversation_messages/{id}/apply` | Applies a proposal of the message, `{"proposal": "prp_…"}`, and answers its card with the outcome. |
+| `POST /conversation_messages/{id}/apply` | Applies a proposal of the message, `{"proposal": "prp_…"}` (its `approval.id`), and answers its part with the outcome. |
 
 An answer streams as server-sent events in the Vercel AI SDK UI message stream, version 1 (`x-vercel-ai-ui-message-stream: v1`), and ends with `data: [DONE]`. Each event has an id, so a client that lost the connection follows again from where it stopped. A refusal is a problem document with a translated `detail` and a `reason`: `chat.message_in_progress` (409), `chat.not_regenerable` (409), `chat.no_pending_tool_call` (409), `chat.tool_outputs_mismatch` (422), and `chat.personal_budget_exhausted` or `chat.budget_exhausted` (429) once a monthly budget is spent.
 
-A proposal streams as a `data-proposal` part, kept in the answer:
+The stream uses the standard chunks only, and a message's `parts` are the AI SDK `UIMessage` parts these chunks build: `step-start`, `text`, `reasoning` and `dynamic-tool`. A message read later is in the same shape.
+
+Each tool call of an answer streams as `tool-input-start` and `tool-input-available` (`dynamic: true`, with `toolName` and `input`), then `tool-output-available` or `tool-output-error` (`errorText`, in the answer's language). A read's `output` is the API call it made, `{"resource": "contacts", "url": "/contacts/12"}`, for a client to open in its own screens; any other tool's `output` is null, so the rows the model read are not sent to the client. A client names each step from its `toolName`. A call still open when its answer ends gets a `tool-output-error` before the answer finishes, and is stored so.
+
+The model's reasoning streams as a `reasoning` part (`reasoning-start`, `reasoning-delta`, `reasoning-end`), kept in the answer. The chat asks for it as a summary (`thinking: {type: adaptive, display: summarized}`), so the model must take adaptive thinking (Claude 4.6 and later). Claude Opus 5.5 and Sonnet 5.5 think whatever is asked, so the summary costs nothing more; on a 4.6 model, the request turns thinking on and adds output tokens.
+
+A proposal streams as the `propose` call followed by `tool-approval-request`, whose `approvalId` names the proposal and whose `approvalDescriptor` is the change as previewed:
 
 ```json
-{"type": "data-proposal", "id": "prp_8f3a0c2d19e4b7a6", "data": {
-  "proposal": "prp_8f3a0c2d19e4b7a6",
+{"type": "tool-approval-request", "toolCallId": "toolu_01", "approvalId": "prp_8f3a0c2d19e4b7a6", "approvalDescriptor": {
   "operation": "tickets.update",
   "kind": "update",
   "target": "/tickets/12",
   "preview": {"before": {"@id": "/tickets/12", "title": "Old"}, "after": {"title": "New"}},
-  "expiresAt": "2026-12-17T10:10:00+00:00",
-  "status": "pending",
-  "outcome": null
+  "expiresAt": "2026-12-17T10:10:00+00:00"
 }}
 ```
 
-`kind` is `create`, `update`, `delete` or `action`; `target` is null for a create, and `preview.after` is null for a delete or an action, whose `preview.effect` is the operation's description. The preview is read as the chat, so sensitive fields are treated. `status` is `pending`, `applying`, `applied`, `failed` or `expired`; `outcome` is `{"applied": <the record read back>}` once applied, `{"reason": "<code>"}` once failed, and null otherwise. A message read later shows each card with its status read at that time.
+`kind` is `create`, `update`, `delete` or `action`; `target` is null for a create, and `preview.after` is null for a delete or an action, whose `preview.effect` is the operation's description. The preview is read as the chat, so sensitive fields are treated. The stored part is `approval-requested`, with `approval: {id, descriptor}`; a message read later shows it with what became of the proposal at that time:
 
-`apply` answers the same part with its new `status` and `outcome`, so a client replaces the card by its `id`. A refusal is a problem document whose `reason` is `proposal.<code>`, with a translated `detail` and the card as it now stands in `proposal`: `unknown_proposal` (404, also for a proposal of another conversation), `answer_in_progress`, `already_applied`, `already_failed`, `being_applied`, `stale` (the record changed since the preview) or `conflict` (409), `expired` (410), `denied` or `not_offered` (403), `not_found` (404), `validation` or `refused_by_resource` (422, in the resource's own words), `writes_disabled` (503) and `unknown_outcome` (500). The next question tells the model what became of each card.
+| Proposal | Part |
+|---|---|
+| awaiting the person | `state: approval-requested` |
+| being applied | `state: approval-responded`, `approval.approved: true` |
+| applied | `state: output-available`, `output: {"applied": <the record read back>}`, `approval.approved: true` |
+| refused at apply | `state: output-error`, `errorText` translated, `approval.approved: true` |
+| expired | `state: output-denied`, `approval.approved: false`, `approval.reason` translated |
+
+The person approves through `apply`, not through a `tool-approval-response`: the write runs on the server, as the person. `apply` answers the same part as it now stands, so a client replaces it by its `toolCallId`. A refusal is a problem document whose `reason` is `proposal.<code>`, with a translated `detail` and the part as it now stands in `proposal`: `unknown_proposal` (404, also for a proposal of another conversation), `answer_in_progress`, `already_applied`, `already_failed`, `being_applied`, `stale` (the record changed since the preview) or `conflict` (409), `expired` (410), `denied` or `not_offered` (403), `not_found` (404), `validation` or `refused_by_resource` (422, in the resource's own words), `writes_disabled` (503) and `unknown_outcome` (500). The next question tells the model what became of each proposal.
 
 `clientTools` declares the tools the client runs on its own screen (name, description and JSON input schema). The model may call one: the call streams as `tool-input-available`, the answer ends `awaiting_client`, and the client sends the outputs back as `toolOutputs`.
 
