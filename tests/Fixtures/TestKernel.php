@@ -93,6 +93,8 @@ final class TestKernel extends Kernel implements CompilerPassInterface
             'web_search' => true,
             'web_fetch' => true,
             'budget' => ['per_person_month' => 100_000],
+            'context_threshold' => 3000,
+            'verbatim_turns' => 1,
             'worker' => ['transport' => 'chat', 'statement_timeout_ms' => 25_000],
             'tools' => ['reading_bound' => 3, 'writes_enabled' => self::WRITES_OFF !== $this->environment],
         ]]);

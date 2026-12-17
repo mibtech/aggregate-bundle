@@ -2,11 +2,16 @@
 
 namespace Mibtech\FoundryBundle\Chat;
 
+use ApiPlatform\Metadata\IriConverterInterface;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageRole;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageStatus;
+use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldResolver;
+use Mibtech\FoundryBundle\Sensitivity\SensitivityApplier;
+use Mibtech\FoundryBundle\Sensitivity\Treatment;
 use Psr\Clock\ClockInterface;
+use Symfony\Component\PropertyAccess\PropertyAccessorInterface;
 
 final readonly class ContextBuilder
 {
@@ -14,13 +19,36 @@ final readonly class ContextBuilder
 
     public const array CLEARABLE_RESULTS = ['tool_result', 'web_search_tool_result', 'web_fetch_tool_result'];
 
+    /** The user's property that names them, as Foundry's skeleton has it. */
+    public const string PERSON_NAME = 'displayName';
+
     private const string SUMMARY_PREFIX = 'Earlier in this conversation: ';
 
     public function __construct(
         private TurnRecord $turnRecord,
         private ChatSettings $settings,
         private ClockInterface $clock,
+        private IriConverterInterface $iris,
+        private PropertyAccessorInterface $properties,
+        private SensitiveFieldResolver $sensitiveFields,
+        private SensitivityApplier $sensitivity,
     ) {
+    }
+
+    /**
+     * The configured prompt, then the person asking: their record and their name as the chat's tools serve it.
+     * The person comes last so that what every conversation shares stays the start of the prompt.
+     */
+    public function system(Conversation $conversation): string
+    {
+        $person = $conversation->getUser();
+        $asker = 'The person asking is the record '.$this->iris->getIriFromResource($person);
+        $name = $this->nameOf($person);
+        if (null !== $name) {
+            $asker .= ', named '.json_encode($name, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
+        }
+
+        return $this->settings->systemPrompt."\n\n".$asker.'. "I", "me", "my" and "mine" in their messages mean this record.';
     }
 
     /**
@@ -78,6 +106,20 @@ final readonly class ContextBuilder
         }
 
         return $messages;
+    }
+
+    private function nameOf(object $person): ?string
+    {
+        $treatment = $this->sensitiveFields->forClass($person::class)[self::PERSON_NAME] ?? null;
+        if (Treatment::Hidden === $treatment || !$this->properties->isReadable($person, self::PERSON_NAME)) {
+            return null;
+        }
+        $name = $this->properties->getValue($person, self::PERSON_NAME);
+        if (!\is_string($name) || '' === trim($name)) {
+            return null;
+        }
+
+        return null === $treatment ? $name : (string) $this->sensitivity->apply($name, $treatment);
     }
 
     /**

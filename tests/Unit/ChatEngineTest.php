@@ -5,13 +5,25 @@ namespace Mibtech\FoundryBundle\Tests\Unit;
 use Anthropic\Beta\Messages\BetaMessage;
 use Anthropic\Core\Exceptions\APIStatusException;
 use Anthropic\Lib\Streaming\MessageAccumulator;
+use ApiPlatform\Metadata\IriConverterInterface;
 use Mibtech\FoundryBundle\Chat\AnswerFailure;
+use Mibtech\FoundryBundle\Chat\ChatSettings;
+use Mibtech\FoundryBundle\Chat\ContextBuilder;
 use Mibtech\FoundryBundle\Chat\CostWeights;
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Entity\TokenSpend;
 use Mibtech\FoundryBundle\Chat\TurnRecord;
+use Mibtech\FoundryBundle\Sensitivity\Attribute\Sensitive;
+use Mibtech\FoundryBundle\Sensitivity\PseudonymService;
+use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldResolver;
+use Mibtech\FoundryBundle\Sensitivity\SensitivityApplier;
+use Mibtech\FoundryBundle\Sensitivity\Treatment;
 use Nyholm\Psr7\Request;
 use Nyholm\Psr7\Response;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\PropertyAccess\PropertyAccess;
+use Symfony\Component\Security\Core\User\UserInterface;
 
 final class ChatEngineTest extends TestCase
 {
@@ -51,6 +63,50 @@ final class ChatEngineTest extends TestCase
 
         self::assertSame(2, $spend->webSearches);
         self::assertSame(100 + 10 * 5 + 2 * 2500, new CostWeights(1.0, 1.25, 0.1, 5.0, 2500.0)->costOf($spend));
+    }
+
+    public function testTheAskerIsNamedAsTheChatReadsTheirName(): void
+    {
+        $named = new class implements UserInterface {
+            public string $displayName = 'Ana Benali';
+
+            public function getRoles(): array
+            {
+                return [];
+            }
+
+            public function getUserIdentifier(): string
+            {
+                return 'ana';
+            }
+        };
+        $hidden = new class implements UserInterface {
+            #[Sensitive(Treatment::Hidden)]
+            public string $displayName = 'Ana Benali';
+
+            public function getRoles(): array
+            {
+                return [];
+            }
+
+            public function getUserIdentifier(): string
+            {
+                return 'ana';
+            }
+        };
+
+        self::assertStringEndsWith("\n\nThe person asking is the record /users/1, named \"Ana Benali\". \"I\", \"me\", \"my\" and \"mine\" in their messages mean this record.", self::systemFor($named));
+        self::assertStringEndsWith("\n\nThe person asking is the record /users/1. \"I\", \"me\", \"my\" and \"mine\" in their messages mean this record.", self::systemFor($hidden), 'a hidden name is left out');
+    }
+
+    private static function systemFor(UserInterface $person): string
+    {
+        $iris = self::createStub(IriConverterInterface::class);
+        $iris->method('getIriFromResource')->willReturn('/users/1');
+        $settings = new ChatSettings('m', 'm', 'medium', false, false, 1, 'You answer.', ['en' => 'English'], 1, 1, 1, 1, 's', 1, 1, 1, 1, new CostWeights(1.0, 1.0, 1.0, 1.0, 1.0), null);
+        $builder = new ContextBuilder(new TurnRecord(), $settings, new MockClock(), $iris, PropertyAccess::createPropertyAccessor(), new SensitiveFieldResolver(), new SensitivityApplier(new PseudonymService('k')));
+
+        return $builder->system(new Conversation($person, new \DateTimeImmutable()));
     }
 
     /** @param array<string, string> $headers */

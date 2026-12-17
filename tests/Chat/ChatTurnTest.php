@@ -21,11 +21,14 @@ final class ChatTurnTest extends ChatServerTestCase
 
     private Contact $lina;
 
+    private User $ana;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->lina = new Contact('Lina', 'lina@example.com', '+212600000000');
-        self::persist(new User(self::ANA, ['ROLE_USER', 'ROLE_TICKETS']), $this->lina);
+        $this->ana = new User(self::ANA, ['ROLE_USER', 'ROLE_TICKETS'], 'Ana Benali');
+        self::persist($this->ana, $this->lina);
     }
 
     public function testATurnStreamsTheUiMessageStreamFromTheWorkerAndKeepsTheAnswer(): void
@@ -47,6 +50,15 @@ final class ChatTurnTest extends ChatServerTestCase
         self::assertSame([['type' => 'step-start'], ['type' => 'text', 'text' => 'Hello there.', 'state' => 'done']], $answer['parts']);
         self::assertSame(['model' => ScriptedAnthropic::CHAT_MODEL, 'input' => 200, 'output' => 20, 'cached' => 0], $answer['tokenUsage'], 'the answer and its title');
         self::assertSame($start['userMessage'], $answer['parent']);
+    }
+
+    public function testTheModelIsToldWhoIsAskingByTheirRecordAndTheirNameAsTheChatReadsIt(): void
+    {
+        $events = $this->reader($this->send('asker'))->read();
+        $system = self::text(self::visible(SseReader::parts($events)));
+
+        self::assertStringContainsString('The person asking is the record /users/'.$this->ana->id.', named "'.self::pseudonym('Ana Benali').'".', $system);
+        self::assertStringNotContainsString('Ana Benali', implode("\n", array_column($events, 'data')), 'a pseudonymized name stays pseudonymized');
     }
 
     public function testToolCallsRunAsTheChatAndOnlyTreatedValuesReachTheStreamAndTheStoredTurn(): void
@@ -321,6 +333,56 @@ final class ChatTurnTest extends ChatServerTestCase
         ]))->read()));
 
         self::assertSame(['status' => 'failed', 'errorCode' => 'chat.not_resumable'], array_intersect_key(end($resumed)['messageMetadata'], ['status' => 0, 'errorCode' => 0]));
+    }
+
+    public function testAContextOverTheThresholdIsTrimmedAndTheNextRequestIsSmaller(): void
+    {
+        $contexts = $this->contextsOf($this->converse(['long', 'long', 'long', 'long']));
+
+        self::assertGreaterThan(3000, $contexts[2], 'the third answer takes the context over the threshold');
+        self::assertLessThan($contexts[2], $contexts[3], 'the next request is smaller');
+        self::assertSame(['A summary.', $this->idOfAnswer(2)], self::em()->getConnection()->fetchNumeric('SELECT summary, summary_up_to_message_id FROM conversation'), 'the turns before the kept one are summarized');
+    }
+
+    public function testATrimmingWhoseSummaryFailsStillClearsTheTrimmedResults(): void
+    {
+        $this->converse(['long unsummarized', 'long unsummarized', 'long unsummarized']);
+
+        $trimmed = $this->eventually(static fn (): ?array => self::em()->getConnection()->fetchNumeric('SELECT summary, cleared_up_to_message_id FROM conversation WHERE cleared_up_to_message_id IS NOT NULL') ?: null);
+        self::assertSame([null, $this->idOfAnswer(2)], $trimmed, 'the trimming after the third answer ran after its stream ended');
+    }
+
+    /**
+     * @param non-empty-list<string> $questions
+     *
+     * @return string the conversation's IRI
+     */
+    private function converse(array $questions): string
+    {
+        $conversation = SseReader::parts($this->reader($this->send(array_shift($questions)))->read())[0]['messageMetadata']['conversation'];
+        foreach ($questions as $question) {
+            $this->reader($this->request('POST', '/conversation_messages', self::ANA, [
+                'conversation' => $conversation,
+                'clientReference' => uniqid('ref-', true),
+                'text' => $question,
+                'context' => ['locale' => 'en', 'timezone' => 'UTC'],
+            ]))->read();
+        }
+
+        return $conversation;
+    }
+
+    /** @return list<int> the context of each answer, oldest first, once the worker is done with the last */
+    private function contextsOf(string $conversation): array
+    {
+        $sql = 'SELECT usage_context FROM conversation_message WHERE conversation_id = ? AND role = \'assistant\' ORDER BY id';
+
+        return array_map(intval(...), self::em()->getConnection()->fetchFirstColumn($sql, [(int) basename($conversation)]));
+    }
+
+    private function idOfAnswer(int $nth): int
+    {
+        return (int) self::em()->getConnection()->fetchOne('SELECT id FROM conversation_message WHERE role = \'assistant\' ORDER BY id OFFSET ?', [$nth - 1]);
     }
 
     /** @param list<array<string, mixed>> $clientTools */

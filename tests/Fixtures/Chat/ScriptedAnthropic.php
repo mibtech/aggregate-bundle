@@ -32,12 +32,17 @@ final class ScriptedAnthropic implements ClientInterface
     public function sendRequest(RequestInterface $request): ResponseInterface
     {
         $raw = (string) $request->getBody();
-        /** @var array{model: string, messages: list<array{role: string, content: mixed}>, thinking?: array<string, mixed>, tools?: list<array<string, mixed>>, stream?: bool} $body */
+        /** @var array{model: string, system?: string, messages: list<array{role: string, content: mixed}>, thinking?: array<string, mixed>, tools?: list<array<string, mixed>>, stream?: bool} $body */
         $body = json_decode($raw, true, flags: \JSON_THROW_ON_ERROR);
         if (!($body['stream'] ?? false)) {
             return new Response(200, ['Content-Type' => 'application/json'], json_encode([
                 'id' => 'msg_title', 'type' => 'message', 'role' => 'assistant', 'model' => $body['model'],
-                'content' => [['type' => 'text', 'text' => self::TITLE_MODEL === $body['model'] ? self::TITLE : 'A summary.']],
+                'content' => match (true) {
+                    self::TITLE_MODEL === $body['model'] => [['type' => 'text', 'text' => self::TITLE]],
+                    // A summary call that comes back without text.
+                    str_contains($raw, 'unsummarized') => [],
+                    default => [['type' => 'text', 'text' => 'A summary.']],
+                },
                 'stop_reason' => 'end_turn', 'stop_sequence' => null, 'usage' => ['input_tokens' => 100, 'output_tokens' => 10],
             ], \JSON_THROW_ON_ERROR));
         }
@@ -45,7 +50,7 @@ final class ScriptedAnthropic implements ClientInterface
         return self::answer($body, $raw);
     }
 
-    /** @param array{model: string, messages: list<array{role: string, content: mixed}>, thinking?: array<string, mixed>, tools?: list<array<string, mixed>>} $body */
+    /** @param array{model: string, system?: string, messages: list<array{role: string, content: mixed}>, thinking?: array<string, mixed>, tools?: list<array<string, mixed>>} $body */
     private static function answer(array $body, string $raw): ResponseInterface
     {
         $messages = $body['messages'];
@@ -62,6 +67,9 @@ final class ScriptedAnthropic implements ClientInterface
 
         return match ($scenario) {
             'hello' => self::stream($body, [['text', 'Hello'], ['text', ' there.']]),
+            'asker' => self::stream($body, [['text', $body['system'] ?? '']]),
+            // A long answer, and usage as large as what the request sends: four bytes a token.
+            'long' => self::stream($body, [['text', str_repeat('A long answer. ', 200)]], inputTokens: intdiv(\strlen($raw), 4)),
             'read' => self::stream($body, [['tool', 'call_read', 'get_item', ['iri' => $argument]]], 'tool_use'),
             'filter' => self::stream($body, [['tool', 'call_filter', 'query_collection', ['resource' => 'contacts', 'params' => ['email' => $argument]]]], 'tool_use'),
             'propose' => self::stream($body, [['tool', 'call_propose', 'propose', ['resource' => 'tickets', 'operation' => 'create', 'payload' => ['title' => $argument]]]], 'tool_use'),
@@ -153,11 +161,11 @@ final class ScriptedAnthropic implements ClientInterface
      * @param array{model: string}                                                                                                                                   $body
      * @param list<array{0: 'text'|'thinking', 1: string}|array{0: 'tool', 1: string, 2: string, 3: array<mixed>|object}|array{0: 'block', 1: array<string, mixed>}> $items
      */
-    private static function stream(array $body, array $items, string $stopReason = 'end_turn', int $pauseMicroseconds = 0, ?string $error = null): ResponseInterface
+    private static function stream(array $body, array $items, string $stopReason = 'end_turn', int $pauseMicroseconds = 0, ?string $error = null, int $inputTokens = 100): ResponseInterface
     {
         $events = [['message_start', ['message' => [
             'id' => 'msg_scripted', 'type' => 'message', 'role' => 'assistant', 'model' => $body['model'], 'content' => [],
-            'stop_reason' => null, 'stop_sequence' => null, 'usage' => ['input_tokens' => 100, 'output_tokens' => 1],
+            'stop_reason' => null, 'stop_sequence' => null, 'usage' => ['input_tokens' => $inputTokens, 'output_tokens' => 1],
         ]]]];
         $index = -1;
         $open = null;
