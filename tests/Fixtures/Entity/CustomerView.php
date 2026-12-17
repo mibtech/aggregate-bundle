@@ -3,6 +3,7 @@
 namespace Mibtech\FoundryBundle\Tests\Fixtures\Entity;
 
 use ApiPlatform\Doctrine\Orm\State\Options;
+use ApiPlatform\Metadata\ApiProperty;
 use ApiPlatform\Metadata\GetCollection;
 use Mibtech\FoundryBundle\Filter\SearchParameter;
 
@@ -11,9 +12,13 @@ use Mibtech\FoundryBundle\Filter\SearchParameter;
     formats: ['json' => ['application/json']],
     security: "is_granted('ROLE_USER')",
     stateOptions: new Options(entityClass: Customer::class),
-    parameters: ['q' => new SearchParameter(['name', 'segment', 'region.name'])],
+    parameters: ['q' => new SearchParameter(['name', 'segment', 'region.name', 'country'])],
 )]
 final class CustomerView
 {
     public string $name = '';
+
+    // Customer::$country has no rule: this one is the resource's own.
+    #[ApiProperty(security: "is_granted('ROLE_ADMIN')")]
+    public ?string $country = null;
 }

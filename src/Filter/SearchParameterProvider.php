@@ -21,11 +21,16 @@ final readonly class SearchParameterProvider implements ParameterProviderInterfa
     {
         $operation = $context['operation'];
         \assert($operation instanceof Operation);
+        $resource = $operation->getClass();
         // A resource read through `stateOptions` is searched on its entity, as API Platform's Doctrine filters do.
-        $class = $this->getStateOptionsClass($operation, $operation->getClass(), Options::class);
-        \assert(null !== $class && class_exists($class));
+        $entity = $this->getStateOptionsClass($operation, $resource, Options::class);
+        \assert(null !== $resource && class_exists($resource) && null !== $entity && class_exists($entity));
 
-        $allowed = array_values(array_filter($parameter->getProperties() ?? [], fn (string $field): bool => $this->readAccess->mayRead($class, $field)));
+        // A field is searched when both the resource's own property and the entity's path allow it.
+        $allowed = array_values(array_filter(
+            $parameter->getProperties() ?? [],
+            fn (string $path): bool => $this->readAccess->mayReadProperty($resource, explode('.', $path)[0]) && $this->readAccess->mayRead($entity, $path),
+        ));
         $narrowed = [] === $allowed ? $parameter->withFilter(new MatchNothingFilter()) : $parameter->withProperties($allowed);
         // On API Platform 5.0, ParameterProvider keeps its own Parameters list, so the narrowed parameter goes into that list.
         $operation->getParameters()?->add((string) $parameter->getKey(), $narrowed);

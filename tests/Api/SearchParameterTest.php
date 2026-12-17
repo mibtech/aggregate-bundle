@@ -54,15 +54,26 @@ final class SearchParameterTest extends FoundryApiTestCase
 
     public function testSearchesTheEntityOfAResourceReadThroughStateOptions(): void
     {
-        $names = static function (string $user): array {
-            $names = array_column(self::client($user)->request('GET', '/customer_views?q=gold', ['headers' => ['Accept' => 'application/json']])->toArray(), 'name');
-            sort($names);
+        self::assertSame(['Gold Corp'], $this->viewNames('gold', 'user'));
+        self::assertSame(['Acme', 'Gold Corp'], $this->viewNames('gold', 'admin'));
+    }
 
-            return $names;
-        };
+    public function testLeavesOutAFieldWhoseResourcePropertyRuleDeniesTheUser(): void
+    {
+        self::persist(new Customer('Plain', 'MA'));
 
-        self::assertSame(['Gold Corp'], $names('user'));
-        self::assertSame(['Acme', 'Gold Corp'], $names('admin'));
+        self::assertSame([], $this->viewNames('ma', 'user'));
+        self::assertResponseIsSuccessful();
+        self::assertSame(['Plain'], $this->viewNames('ma', 'admin'));
+    }
+
+    /** @return list<string> */
+    private function viewNames(string $text, string $user): array
+    {
+        $names = array_column(self::client($user)->request('GET', '/customer_views?q='.$text, ['headers' => ['Accept' => 'application/json']])->toArray(), 'name');
+        sort($names);
+
+        return $names;
     }
 
     public function testSearchesARelatedFieldWithNoReadRule(): void

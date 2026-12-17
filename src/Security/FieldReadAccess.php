@@ -43,6 +43,16 @@ final readonly class FieldReadAccess
     }
 
     /**
+     * One property's own rule, with no path to walk: for a resource class that Doctrine does not manage. A property the class does not have has no rule.
+     *
+     * @param class-string $class
+     */
+    public function mayReadProperty(string $class, string $property): bool
+    {
+        return null === $this->access || !property_exists($class, $property) || $this->mayReadField($class, $property);
+    }
+
+    /**
      * Fails when the metadata is built, rather than on each request, for a path that does not lead to a mapped field.
      *
      * @param class-string $class
