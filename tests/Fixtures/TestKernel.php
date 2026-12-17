@@ -7,6 +7,7 @@ use ApiPlatform\Symfony\Bundle\ApiPlatformBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Mibtech\FoundryBundle\MibtechFoundryBundle;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\User;
+use Mibtech\FoundryBundle\Tests\Fixtures\Worker\ChatTurn;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -43,6 +44,10 @@ final class TestKernel extends Kernel
             'property_info' => ['enabled' => true],
             'translator' => ['fallbacks' => ['en']],
             'default_locale' => 'en',
+            'messenger' => [
+                'transports' => ['chat' => 'doctrine://default?queue_name=chat'],
+                'routing' => [ChatTurn::class => 'chat'],
+            ],
         ]);
         $container->extension('security', [
             'password_hashers' => ['Symfony\Component\Security\Core\User\InMemoryUser' => 'plaintext'],
@@ -64,7 +69,7 @@ final class TestKernel extends Kernel
                 ]],
             ],
         ]);
-        $container->extension('mibtech_foundry', ['chat' => ['user_class' => User::class]]);
+        $container->extension('mibtech_foundry', ['chat' => ['user_class' => User::class, 'tools' => ['reading_bound' => 3]]]);
         $container->extension('api_platform', [
             'title' => 'Aggregate bundle test',
             'mapping' => ['paths' => ['%kernel.project_dir%/Entity']],
@@ -77,6 +82,7 @@ final class TestKernel extends Kernel
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set('logger', NullLogger::class);
         $services->load('Mibtech\FoundryBundle\Tests\Fixtures\Extension\\', __DIR__.'/Extension');
+        $services->load('Mibtech\FoundryBundle\Tests\Fixtures\Worker\\', __DIR__.'/Worker')->exclude(__DIR__.'/Worker/ChatTurn.php');
         $services->set('test.orders_status_filter', SearchFilter::class)->arg('$properties', ['orders.status' => 'exact'])->tag('api_platform.filter');
     }
 

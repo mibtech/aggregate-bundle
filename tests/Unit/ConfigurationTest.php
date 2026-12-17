@@ -15,7 +15,7 @@ final class ConfigurationTest extends TestCase
     public function testTheChatIsOffByDefaultAndMapsNothing(): void
     {
         self::assertSame(
-            ['enabled' => false, 'user_class' => null, 'access_expression' => "is_granted('chat:use')"],
+            ['enabled' => false, 'user_class' => null, 'access_expression' => "is_granted('chat:use')", 'tools' => ['reading_bound' => 1000]],
             self::process([])['chat'],
         );
         self::assertSame('%env(default::FOUNDRY_PSEUDONYM_KEY)%', self::process([])['pseudonym_key']);
@@ -30,6 +30,13 @@ final class ConfigurationTest extends TestCase
         $this->expectException(InvalidConfigurationException::class);
         $this->expectExceptionMessage('user_class');
         self::process(['chat' => ['enabled' => true]]);
+    }
+
+    public function testTheReadingBoundIsAtLeastOne(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('reading_bound');
+        self::process(['chat' => ['tools' => ['reading_bound' => 0]]]);
     }
 
     public function testAnEnabledChatMapsItsEntitiesAndResolvesTheUser(): void

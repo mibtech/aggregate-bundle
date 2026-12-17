@@ -5,7 +5,7 @@ Foundry's Symfony bundle for API Platform resources:
 - query filters with operators, validated values and documented OpenAPI forms;
 - aggregate endpoints: `GET /{resource}/aggregate` groups the rows the collection serves and returns counts, sums, averages, minimums, maximums and distinct counts per group, with totals;
 - sensitive fields: hidden or pseudonymised for any caller but a person signed in to the API;
-- the foundations of the in-app AI chat (its storage and extension points); the chat itself is not served yet.
+- the foundations of the in-app AI chat (its storage, extension points and read tools); the chat itself is not served yet.
 
 Requires PHP 8.5, Symfony 8.1, API Platform 5 with Doctrine ORM 3, and PostgreSQL (the queries use `date_trunc` and window functions).
 
@@ -119,6 +119,8 @@ A person signed in to the API reads the real values. Any other caller gets the t
 'email' => new QueryParameter(filter: PseudonymExactFilter::class),
 ```
 
+A sensitive field is never an aggregate key or measure, whoever calls: a group key is served raw, outside the record the treatments apply to. A relation to a record that carries one is left out of a derived `groupBy`; declare it to group by it, and its record is shown with the treatments.
+
 Pseudonyms are an HMAC of the value under a secret, read from `FOUNDRY_PSEUDONYM_KEY` by default (`openssl rand -hex 32`). Changing it changes every pseudonym. A missing key fails when a pseudonym is first needed.
 
 ## Chat
@@ -130,6 +132,8 @@ mibtech_foundry:
     chat:
         user_class: App\Entity\User
         # access_expression: "is_granted('chat:use')"
+        # tools:
+        #     reading_bound: 1000
 ```
 
 The bundle maps its entities (`Conversation`, `ConversationMessage`, `ConversationMessageEvent`), resolves their user relation to `user_class`, and declares the `write_proposal` table, which only DBAL writes. It ships no migrations: generate them in your project with `bin/console doctrine:migrations:diff`. PostgreSQL only.
@@ -140,6 +144,14 @@ The bundle maps its entities (`Conversation`, `ConversationMessage`, `Conversati
 | `WritePolicyInterface` | `UserRightsWritePolicy`: the chat may propose whatever the person may do; the person applies each write | limit what the chat may propose |
 
 Define your own service under the interface's name to replace the default.
+
+### Read tools
+
+`Toolbox` holds the tools the chat's model calls, run in process: `list_resources`, `get_item`, `query_collection` and `aggregate` (on the list's aggregate endpoint). Each one reads the list's real route as an internal sub-request, so its security, field security, Doctrine extensions and filters apply as they do for the person. `Toolbox::call()` runs a tool only under a chat token (`ChatIdentityInterface::actAsChat()`), so the sensitive-field treatments apply to every result. A field the chat is not served as it is cannot filter or sort, and a sensitive field is never an aggregate key or measure, for any caller.
+
+A result never holds more than `reading_bound` rows; above it, the result is cut and says so. A refusal or a failure is a result the model reads, with no internal detail.
+
+The tools read through the `http_kernel` service, not the Kernel: in a Messenger worker, `Kernel::handle()` resets the services, the token included, from its second call. Call `actAsChat()` at the start of each message, as the worker resets the services after each one.
 
 ## License
 
