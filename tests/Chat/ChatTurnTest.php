@@ -352,6 +352,16 @@ final class ChatTurnTest extends ChatServerTestCase
         self::assertSame([null, $this->idOfAnswer(2)], $trimmed, 'the trimming after the third answer ran after its stream ended');
     }
 
+    public function testNoTrimmingIsPaidForWhenWhatItKeepsIsAlreadyOverTheThreshold(): void
+    {
+        // The worker takes the third question once it is done with the second answer, trimming included.
+        $contexts = $this->contextsOf($this->converse(['long', str_repeat("Background line.\n", 440).'long', 'hello']));
+
+        self::assertGreaterThan(3000, $contexts[1], 'the second question, which a trimming keeps, takes the context over the threshold');
+        self::assertSame([null, null, null], self::em()->getConnection()->fetchNumeric('SELECT summary, summary_up_to_message_id, cleared_up_to_message_id FROM conversation'));
+        self::assertSame($contexts[1], (int) self::em()->getConnection()->fetchOne('SELECT usage_input FROM conversation_message WHERE id = ?', [$this->idOfAnswer(2)]), 'no summary call was charged to the answer');
+    }
+
     /**
      * @param non-empty-list<string> $questions
      *
