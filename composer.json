@@ -1,6 +1,6 @@
 {
     "name": "mibtech/foundry-bundle",
-    "description": "Foundry's Symfony bundle for API Platform: aggregate endpoints and query filters",
+    "description": "Foundry's Symfony bundle for API Platform: aggregate endpoints, query filters, sensitive fields and the in-app chat",
     "type": "symfony-bundle",
     "license": "MIT",
     "keywords": [
@@ -16,12 +16,14 @@
         "ext-intl": "*",
         "api-platform/doctrine-orm": "^5.0.9",
         "api-platform/symfony": "^5.0.9",
+        "doctrine/dbal": "^4.5",
         "doctrine/doctrine-bundle": "^3.2",
-        "doctrine/orm": "^3.6",
+        "doctrine/orm": "^3.7",
         "symfony/config": "^8.1",
         "symfony/dependency-injection": "^8.1",
         "symfony/framework-bundle": "^8.1",
         "symfony/http-kernel": "^8.1",
+        "symfony/security-core": "^8.1",
         "symfony/serializer": "^8.1",
         "symfony/string": "^8.1",
         "symfony/translation": "^8.1",

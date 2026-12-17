@@ -9,11 +9,21 @@ use Mibtech\FoundryBundle\Aggregate\Serializer\AggregatePageNormalizer;
 use Mibtech\FoundryBundle\Aggregate\Serializer\AggregateRowNormalizer;
 use Mibtech\FoundryBundle\Aggregate\ServedFields;
 use Mibtech\FoundryBundle\Aggregate\State\AggregateProvider;
+use Mibtech\FoundryBundle\Chat\ChatIdentity;
+use Mibtech\FoundryBundle\Chat\Extension\ChatIdentityInterface;
 use Mibtech\FoundryBundle\Filter\IriTreeParameterProvider;
+use Mibtech\FoundryBundle\Filter\PseudonymExactFilter;
 use Mibtech\FoundryBundle\Filter\QueryParameterDecorator;
 use Mibtech\FoundryBundle\Filter\SelfIriFilter;
+use Mibtech\FoundryBundle\Sensitivity\DirectCaller;
+use Mibtech\FoundryBundle\Sensitivity\PseudonymService;
+use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldResolver;
+use Mibtech\FoundryBundle\Sensitivity\SensitivityApplier;
+use Mibtech\FoundryBundle\Sensitivity\Serializer\CallerContextBuilder;
+use Mibtech\FoundryBundle\Sensitivity\Serializer\SensitivityNormalizer;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 
+use function Symfony\Component\DependencyInjection\Loader\Configurator\param;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\tagged_iterator;
 
@@ -68,4 +78,32 @@ return static function (ContainerConfigurator $container): void {
 
     $services->set(AggregateRowNormalizer::class)->tag('serializer.normalizer');
     $services->set(AggregatePageNormalizer::class)->tag('serializer.normalizer');
+
+    // A project replaces it to identify the chat another way.
+    $services->set(ChatIdentityInterface::class, ChatIdentity::class)
+        ->args([service('security.token_storage')]);
+
+    $services->set(DirectCaller::class)
+        ->args([service('security.token_storage'), service(ChatIdentityInterface::class)]);
+
+    $services->set(CallerContextBuilder::class)
+        ->decorate('api_platform.serializer.context_builder')
+        ->args([service('.inner'), service(DirectCaller::class)]);
+
+    $services->set(PseudonymService::class)
+        ->args([param('mibtech_foundry.pseudonym_key')]);
+
+    $services->set(SensitiveFieldResolver::class);
+
+    $services->set(SensitivityApplier::class)
+        ->args([service(PseudonymService::class)]);
+
+    // Above API Platform's normalizers, so it wraps the array they build.
+    $services->set(SensitivityNormalizer::class)
+        ->args([service(SensitivityApplier::class), service(SensitiveFieldResolver::class), service('api_platform.name_converter')->nullOnInvalid()])
+        ->tag('serializer.normalizer', ['priority' => 128]);
+
+    $services->set(PseudonymExactFilter::class)
+        ->args([service('doctrine.orm.entity_manager'), service(PseudonymService::class), service(DirectCaller::class)])
+        ->tag('api_platform.filter');
 };

@@ -1,1 +1,2 @@
 filter.other_resource_iri: "Cet IRI appartient à une autre ressource."
+filter.pseudonym_expected: "Ce filtre prend le pseudonyme (psu_…) servi dans une ligne, tel quel. Une valeur réelle n’est jamais reconnue ici."
