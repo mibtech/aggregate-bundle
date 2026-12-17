@@ -14,6 +14,7 @@ use Mibtech\FoundryBundle\Chat\Extension\ChatIdentityInterface;
 use Mibtech\FoundryBundle\Filter\IriTreeParameterProvider;
 use Mibtech\FoundryBundle\Filter\PseudonymExactFilter;
 use Mibtech\FoundryBundle\Filter\QueryParameterDecorator;
+use Mibtech\FoundryBundle\Filter\SearchParameterProvider;
 use Mibtech\FoundryBundle\Filter\SelfIriFilter;
 use Mibtech\FoundryBundle\Sensitivity\DirectCaller;
 use Mibtech\FoundryBundle\Sensitivity\PseudonymService;
@@ -72,6 +73,10 @@ return static function (ContainerConfigurator $container): void {
     $services->set(IriTreeParameterProvider::class)
         ->args([service('api_platform.state_provider.parameter.iri_converter'), service('validator')])
         ->tag('api_platform.parameter_provider', ['key' => IriTreeParameterProvider::class]);
+
+    $services->set(SearchParameterProvider::class)
+        ->args([service('api_platform.metadata.property.metadata_factory'), service('api_platform.security.resource_access_checker')->nullOnInvalid()])
+        ->tag('api_platform.parameter_provider', ['key' => SearchParameterProvider::class]);
 
     $services->set(SelfIriFilter::class)
         ->args([service('api_platform.iri_converter')])

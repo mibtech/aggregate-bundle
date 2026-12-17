@@ -51,6 +51,14 @@ Declare them as API Platform query parameters:
 'model.category' => new QueryParameter(filter: new IriTreeFilter(), description: 'The category, as an IRI. The categories below it are included.'),
 ```
 
+`SearchParameter` is a free-text search over the resource's own fields:
+
+```php
+'q' => new SearchParameter(['email', 'displayName']),
+```
+
+It finds the records where one of the fields contains the text, and leaves out a field the user cannot read: a field whose `#[ApiProperty(security: ...)]` rule is false with no record, or needs one (`object`). It answers 200, never 403. With every field left out, it finds nothing.
+
 `QueryParameterDecorator` runs on every operation. It adds each filter's value constraints (`ValueConstrainedFilterInterface`), casts an `EnumFilter` value to its enum, documents `IriFilter` parameters as IRIs, describes `FreeTextQueryFilter` parameters, sets `property` on a dotted key, and declares the base key of `order[...]` so strict validation accepts a sort.
 
 ## Aggregates
