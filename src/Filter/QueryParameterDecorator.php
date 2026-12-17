@@ -40,7 +40,8 @@ final readonly class QueryParameterDecorator implements ResourceMetadataCollecti
             foreach ($operations ?? [] as $name => $operation) {
                 $parameters = $operation->getParameters();
                 if (null !== $parameters) {
-                    $this->checkSearchPaths($parameters, $this->getStateOptionsClass($operation, $operation->getClass(), Options::class) ?? $resourceClass);
+                    $class = $operation->getClass() ?? $resourceClass;
+                    $this->checkSearchPaths($parameters, $class, $this->getStateOptionsClass($operation, $class, Options::class) ?? $class);
                     $operations->add($name, $operation->withParameters($this->withDefaults($parameters, $operation->getClass() ?? $resourceClass)));
                 }
             }
@@ -49,14 +50,17 @@ final readonly class QueryParameterDecorator implements ResourceMetadataCollecti
         return $collection;
     }
 
-    /** A typo in a searched path fails here, not on each request. */
-    private function checkSearchPaths(Parameters $parameters, string $class): void
+    /** A typo in a searched path, or a path that skips the resource's own property, fails here, not on each request. */
+    private function checkSearchPaths(Parameters $parameters, string $resourceClass, string $entityClass): void
     {
         foreach ($parameters as $parameter) {
-            if ($parameter instanceof SearchParameter && class_exists($class)) {
+            if ($parameter instanceof SearchParameter && class_exists($resourceClass) && class_exists($entityClass)) {
                 foreach ($parameter->getProperties() ?? [] as $path) {
+                    if ($resourceClass !== $entityClass) {
+                        $this->readAccess->checkOwnProperty($resourceClass, $path);
+                    }
                     if (str_contains($path, '.')) {
-                        $this->readAccess->checkPath($class, $path);
+                        $this->readAccess->checkPath($entityClass, $path);
                     }
                 }
             }

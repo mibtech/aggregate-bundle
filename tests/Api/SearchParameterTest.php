@@ -4,6 +4,7 @@ namespace Mibtech\FoundryBundle\Tests\Api;
 
 use Mibtech\FoundryBundle\Security\FieldReadAccess;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\CustomerView;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Order;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Region;
 
@@ -128,6 +129,17 @@ final class SearchParameterTest extends FoundryApiTestCase
                 self::assertStringContainsString($path, $e->getMessage());
             }
         }
+    }
+
+    public function testRefusesAStateOptionsPathThatSkipsTheResourceProperty(): void
+    {
+        $readAccess = self::getContainer()->get(FieldReadAccess::class);
+        \assert($readAccess instanceof FieldReadAccess);
+        $readAccess->checkOwnProperty(CustomerView::class, 'region.name');
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('must start with one of the resource\'s own properties, not "tier"');
+        $readAccess->checkOwnProperty(CustomerView::class, 'tier');
     }
 
     private function persistOrders(): void

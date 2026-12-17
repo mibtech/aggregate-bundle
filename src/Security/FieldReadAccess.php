@@ -3,6 +3,7 @@
 namespace Mibtech\FoundryBundle\Security;
 
 use ApiPlatform\Metadata\Property\Factory\PropertyMetadataFactoryInterface;
+use ApiPlatform\Metadata\Property\Factory\PropertyNameCollectionFactoryInterface;
 use ApiPlatform\Metadata\ResourceAccessCheckerInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
@@ -14,6 +15,7 @@ final readonly class FieldReadAccess
     public function __construct(
         private ManagerRegistry $doctrine,
         private PropertyMetadataFactoryInterface $propertyMetadata,
+        private PropertyNameCollectionFactoryInterface $propertyNames,
         private ?ResourceAccessCheckerInterface $access = null,
     ) {
     }
@@ -43,13 +45,13 @@ final readonly class FieldReadAccess
     }
 
     /**
-     * One property's own rule, with no path to walk: for a resource class that Doctrine does not manage. A property the class does not have has no rule.
+     * One property's own rule, with no path to walk: for a resource class that Doctrine does not manage.
      *
      * @param class-string $class
      */
     public function mayReadProperty(string $class, string $property): bool
     {
-        return null === $this->access || !property_exists($class, $property) || $this->mayReadField($class, $property);
+        return null === $this->access || $this->mayReadField($class, $property);
     }
 
     /**
@@ -68,6 +70,20 @@ final readonly class FieldReadAccess
         $metadata = $manager?->getClassMetadata($class);
         if (null === $metadata || (!$metadata->hasField($last) && !$metadata->hasAssociation($last))) {
             throw new \LogicException(\sprintf('"%s" on %s: "%s" is not a Doctrine field.', $path, $class, $last));
+        }
+    }
+
+    /**
+     * A resource read from an entity through `stateOptions` may rename its fields: a path that does not start with
+     * one of the resource's own properties would skip that property's read rule.
+     *
+     * @param class-string $resourceClass
+     */
+    public function checkOwnProperty(string $resourceClass, string $path): void
+    {
+        $property = explode('.', $path)[0];
+        if (!\in_array($property, iterator_to_array($this->propertyNames->create($resourceClass)), true)) {
+            throw new \LogicException(\sprintf('"%s" on %s: a search path must start with one of the resource\'s own properties, not "%s".', $path, $resourceClass, $property));
         }
     }
 

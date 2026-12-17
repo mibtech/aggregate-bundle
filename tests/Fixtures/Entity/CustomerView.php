@@ -18,6 +18,10 @@ final class CustomerView
 {
     public string $name = '';
 
+    public ?string $segment = null;
+
+    public ?Region $region = null;
+
     // Customer::$country has no rule: this one is the resource's own.
     #[ApiProperty(security: "is_granted('ROLE_ADMIN')")]
     public ?string $country = null;

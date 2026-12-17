@@ -34,7 +34,7 @@ return static function (ContainerConfigurator $container): void {
     $services = $container->services();
 
     $services->set(FieldReadAccess::class)
-        ->args([service('doctrine'), service('api_platform.metadata.property.metadata_factory'), service('api_platform.security.resource_access_checker')->nullOnInvalid()]);
+        ->args([service('doctrine'), service('api_platform.metadata.property.metadata_factory'), service('api_platform.metadata.property.name_collection_factory'), service('api_platform.security.resource_access_checker')->nullOnInvalid()]);
 
     $services->set(ServedFields::class)
         ->args([service('serializer.mapping.class_metadata_factory')]);
