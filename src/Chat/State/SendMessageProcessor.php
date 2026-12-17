@@ -18,6 +18,7 @@ use Mibtech\FoundryBundle\Chat\NoPendingToolCall;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationMessageRepository;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationRepository;
 use Mibtech\FoundryBundle\Chat\ToolOutputsMismatch;
+use Mibtech\FoundryBundle\Chat\Write\ChatProposals;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -33,6 +34,7 @@ final readonly class SendMessageProcessor implements ProcessorInterface
     public function __construct(
         private AnswerLauncher $launcher,
         private ContextBuilder $contextBuilder,
+        private ChatProposals $proposals,
         private ConversationLock $lock,
         private ConversationRepository $conversations,
         private ConversationMessageRepository $messages,
@@ -81,9 +83,10 @@ final readonly class SendMessageProcessor implements ProcessorInterface
         }
 
         $conversation->getAwaitingAnswer()?->abandonClientCalls($this->translator->trans('client_tool_not_run', [], 'chat', $locale));
+        $outcomes = $this->proposals->outcomesOf($conversation);
         $text = trim((string) $data->text);
         $question = ConversationMessage::fromPerson($conversation, $text, (string) $data->clientReference, $messageContext, $now);
-        $question->sentToModelAs($this->contextBuilder->modelText($text, $messageContext));
+        $question->sentToModelAs($this->contextBuilder->modelText($text, $messageContext, $outcomes));
         $answer = ConversationMessage::answerTo($conversation, $now);
         $this->lock->claim($conversation, $answer);
 

@@ -3,6 +3,7 @@
 namespace Mibtech\FoundryBundle\Chat;
 
 use Mibtech\FoundryBundle\Chat\Dto\ClientToolDeclaration;
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Tool\Toolbox;
 use Mibtech\FoundryBundle\Chat\Tool\ToolInterface;
 use Mibtech\FoundryBundle\Chat\Tool\ToolResult as ChatToolResult;
@@ -33,6 +34,7 @@ final class ChatToolbox implements ToolboxInterface
      */
     public function __construct(
         private readonly Toolbox $toolbox,
+        private readonly Conversation $conversation,
         private readonly StopSignal $stop,
         private readonly RequestStack $requestStack,
         private readonly string $requestLocale,
@@ -84,7 +86,7 @@ final class ChatToolbox implements ToolboxInterface
         $request->setLocale($this->requestLocale);
         $this->requestStack->push($request);
         try {
-            return $this->toolbox->call($toolCall->getName(), $toolCall->getArguments());
+            return $this->toolbox->call($toolCall->getName(), $toolCall->getArguments(), $this->conversation);
         } finally {
             $this->requestStack->pop();
         }

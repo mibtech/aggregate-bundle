@@ -2,6 +2,7 @@
 
 namespace Mibtech\FoundryBundle\Chat\Tool;
 
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Symfony\Component\HttpFoundation\Response;
 
 final readonly class QueryCollectionTool implements ToolInterface
@@ -50,7 +51,7 @@ final readonly class QueryCollectionTool implements ToolInterface
         ];
     }
 
-    public function call(array $arguments): ToolResult
+    public function call(array $arguments, Conversation $conversation): ToolResult
     {
         $resource = \is_string($arguments['resource'] ?? null) ? $arguments['resource'] : '';
         $collection = $this->catalog->collectionOperation($resource);

@@ -2,11 +2,13 @@
 
 namespace Mibtech\FoundryBundle\Tests\Fixtures\Worker;
 
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Extension\ChatIdentityInterface;
 use Mibtech\FoundryBundle\Chat\Tool\Toolbox;
 use Mibtech\FoundryBundle\Chat\Tool\ToolResult;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Component\Security\Core\User\InMemoryUser;
 use Symfony\Component\Security\Core\User\UserProviderInterface;
 
 #[AsMessageHandler]
@@ -26,13 +28,16 @@ final class ChatTurnHandler
 
     public function __invoke(ChatTurn $turn): void
     {
+        $person = new InMemoryUser('nobody', null);
         if (null !== $turn->user) {
-            $this->identity->actAsChat($this->users->loadUserByIdentifier($turn->user));
+            $person = $this->users->loadUserByIdentifier($turn->user);
+            $this->identity->actAsChat($person);
         }
 
+        $conversation = new Conversation($person, new \DateTimeImmutable());
         $results = [];
         foreach ($turn->calls as [$tool, $arguments]) {
-            $results[] = $this->toolbox->call($tool, $arguments);
+            $results[] = $this->toolbox->call($tool, $arguments, $conversation);
         }
         self::$turns[] = $results;
     }

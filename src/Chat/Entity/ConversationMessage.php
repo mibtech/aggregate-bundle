@@ -10,16 +10,20 @@ use ApiPlatform\OpenApi\Model\Response as OpenApiResponse;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 use Mibtech\FoundryBundle\Chat\ChatAccess;
+use Mibtech\FoundryBundle\Chat\Dto\ApplyProposalInput;
 use Mibtech\FoundryBundle\Chat\Dto\ConversationMessageInput;
 use Mibtech\FoundryBundle\Chat\Dto\RegenerateInput;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessagePartType;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageRole;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageStatus;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationMessageRepository;
+use Mibtech\FoundryBundle\Chat\State\ApplyProposalProcessor;
 use Mibtech\FoundryBundle\Chat\State\RegenerateProcessor;
 use Mibtech\FoundryBundle\Chat\State\SelectMessageProcessor;
 use Mibtech\FoundryBundle\Chat\State\SendMessageProcessor;
 use Mibtech\FoundryBundle\Chat\State\StopMessageProcessor;
+use Mibtech\FoundryBundle\Chat\Write\ChatProposals;
+use Mibtech\FoundryBundle\Chat\Write\WriteOperation;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 
@@ -94,6 +98,30 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
     processor: SelectMessageProcessor::class,
     name: 'mibtech_foundry_conversation_message_select',
 )]
+#[Post(
+    uriTemplate: '/conversation_messages/{id}/apply',
+    status: 200,
+    description: self::APPLY_DESCRIPTION,
+    openapi: new OpenApiOperation(
+        responses: [
+            '200' => new OpenApiResponse('The `data-proposal` part, applied: `data.status` is `applied` and `data.outcome.applied` the record read back.'),
+            '403' => new OpenApiResponse('`proposal.denied`: your rights no longer allow it. `proposal.not_offered`: the chat no longer offers this write.'),
+            '404' => new OpenApiResponse('`proposal.unknown_proposal`: the message holds no such proposal. `proposal.not_found`: the record is gone.'),
+            '409' => new OpenApiResponse('`proposal.already_applied`, `proposal.already_failed`, `proposal.being_applied`, `proposal.stale` (the record changed since the preview), `proposal.conflict`, `proposal.answer_in_progress`.'),
+            '410' => new OpenApiResponse('`proposal.expired`.'),
+            '422' => new OpenApiResponse('`proposal.validation` or `proposal.refused_by_resource`, in the resource\'s own words.'),
+            '503' => new OpenApiResponse('`proposal.writes_disabled`: the chat\'s writes are switched off.'),
+        ],
+        summary: 'Apply a change one of your answers proposed',
+        description: self::APPLY_DESCRIPTION,
+    ),
+    security: ChatAccess::GRANTED,
+    denormalizationContext: ['groups' => [ApplyProposalInput::GROUP], 'allow_extra_attributes' => false],
+    input: ApplyProposalInput::class,
+    read: true,
+    processor: ApplyProposalProcessor::class,
+    name: 'mibtech_foundry_conversation_message_apply',
+)]
 class ConversationMessage
 {
     public const string READ = 'conversation_message:read';
@@ -101,6 +129,8 @@ class ConversationMessage
     public const string CREATE = 'conversation_message:create';
 
     private const string SEND_DESCRIPTION = 'Send a message; the answer is written in the background and streams back on the same response as server-sent events in the Vercel AI SDK UI message stream protocol, version 1. A transient `data-status` part `{queued: true}` says the answer waits for a free worker, `{queued: false}` that it started. A closed connection leaves the answer running: follow it again at `GET /conversations/{id}/stream`. Tools declared in `clientTools` are the client\'s: a call to one streams as `tool-input-available` (`dynamic: true`) and the answer ends `awaiting_client`; send their `toolOutputs` instead of text and the same answer resumes.';
+
+    private const string APPLY_DESCRIPTION = 'Apply a change one of your answers proposed (a `data-proposal` part, named by its `id`): once, as you, with your rights at this moment, only while the record is as previewed and before `expiresAt`. Answers the part with what became of it; a refusal is a problem whose `reason` is `proposal.<code>`, with the part as it now stands in `proposal`.';
 
     private const string REGENERATE_DESCRIPTION = 'Answer one of your questions again, or edit it with `text`: a new version of the question, or of its answer, is written and shown, and the earlier versions stay.';
 
@@ -142,7 +172,7 @@ class ConversationMessage
         'items' => [
             'type' => 'object',
             'properties' => [
-                'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value]],
+                'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value, ConversationMessagePartType::Proposal->value]],
                 'text' => ['type' => 'string'],
                 'toolCallId' => ['type' => 'string'],
                 'toolName' => ['type' => 'string'],
@@ -150,6 +180,21 @@ class ConversationMessage
                 'input' => ['type' => 'object'],
                 'output' => new \ArrayObject(),
                 'errorText' => ['type' => 'string'],
+                'id' => ['type' => 'string', 'description' => 'A data-proposal: its proposal reference.'],
+                'data' => [
+                    'type' => 'object',
+                    'description' => 'A data-proposal: the change as previewed, and what became of it, read now.',
+                    'properties' => [
+                        'proposal' => ['type' => 'string'],
+                        'operation' => ['type' => 'string'],
+                        'kind' => ['type' => 'string', 'enum' => [WriteOperation::CREATE, WriteOperation::UPDATE, WriteOperation::DELETE, WriteOperation::ACTION]],
+                        'target' => ['type' => ['string', 'null']],
+                        'preview' => ['type' => 'object', 'properties' => ['before' => ['type' => ['object', 'null']], 'after' => ['type' => ['object', 'null']], 'effect' => ['type' => ['string', 'null']]]],
+                        'expiresAt' => ['type' => 'string', 'format' => 'date-time'],
+                        'status' => ['type' => 'string', 'enum' => [ChatProposals::PENDING, ChatProposals::APPLYING, ChatProposals::APPLIED, ChatProposals::FAILED, ChatProposals::EXPIRED]],
+                        'outcome' => ['type' => ['object', 'null'], 'description' => 'applied: {applied: the record read back}; failed: {reason}; otherwise null.'],
+                    ],
+                ],
             ],
             'required' => ['type'],
         ],

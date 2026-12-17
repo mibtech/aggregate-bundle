@@ -153,9 +153,11 @@ mibtech_foundry:
         #     statement_timeout_ms: ~
         # tools:
         #     reading_bound: 1000
+        #     proposal_ttl: 600       # seconds a proposed write waits for the person
+        #     writes_enabled: true    # off: no write is proposed, no proposal is applied
 ```
 
-The bundle maps its entities (`Conversation`, `ConversationMessage`, `ConversationMessageEvent`), resolves their user relation to `user_class`, and declares the `write_proposal` table, which only DBAL writes. It ships no migrations: generate them in your project with `bin/console doctrine:migrations:diff`. PostgreSQL only.
+The bundle maps its entities (`Conversation`, `ConversationMessage`, `ConversationMessageEvent`), resolves their user relation to `user_class`, and declares the `write_proposal` table, which only DBAL writes; a proposal is erased with its conversation. It ships no migrations: generate them in your project with `bin/console doctrine:migrations:diff`. PostgreSQL only.
 
 The chat runs on Symfony AI `1.0.0-BETA1`. A project at the default `minimum-stability: stable` allows it by requiring the same versions itself:
 
@@ -172,13 +174,33 @@ The default platform is Anthropic's, with the key in `ANTHROPIC_API_KEY`, read w
 
 Define your own service under the interface's name to replace the default.
 
-### Read tools
+`WriteExclusionProviderInterface` adds writes the chat never proposes, whoever asks. A service implementing it is tagged by autoconfiguration, and several add up. None is excluded by default.
 
-`Toolbox` holds the tools the chat's model calls, run in process: `list_resources`, `get_item`, `query_collection` and `aggregate` (on the list's aggregate endpoint). Each one reads the list's real route as an internal sub-request, so its security, field security, Doctrine extensions and filters apply as they do for the person. `Toolbox::call()` runs a tool only under a chat token (`ChatIdentityInterface::actAsChat()`), so the sensitive-field treatments apply to every result. A field the chat is not served as it is cannot filter or sort, and a sensitive field is never an aggregate key or measure, for any caller.
+```php
+final class ChatExclusions implements WriteExclusionProviderInterface
+{
+    public function exclusions(): array
+    {
+        return ['api_keys.create' => 'the answer would carry a secret'];
+    }
+}
+```
+
+### Tools
+
+`Toolbox` holds the tools the chat's model calls, run in process: `list_resources`, `get_item`, `query_collection`, `aggregate` (on the list's aggregate endpoint) and `propose` (see Writes). Each one reads the list's real route as an internal sub-request, so its security, field security, Doctrine extensions and filters apply as they do for the person. `Toolbox::call()` runs a tool only under a chat token (`ChatIdentityInterface::actAsChat()`), so the sensitive-field treatments apply to every result. A field the chat is not served as it is cannot filter or sort, and a sensitive field is never an aggregate key or measure, for any caller.
 
 A result never holds more than `reading_bound` rows; above it, the result is cut and says so. A refusal or a failure is a result the model reads, with no internal detail.
 
 The tools read through the `http_kernel` service, not the Kernel: in a Messenger worker, `Kernel::handle()` resets the services, the token included, from its second call. Call `actAsChat()` at the start of each message, as the worker resets the services after each one.
+
+### Writes
+
+The model never writes. `propose` runs the write through its real route as a dry run, as the person: the security, deserialization and validation run, and the operation's processor, the step that persists, dispatches or calls out, is skipped. Anything else the route wrote is rolled back, and the entity manager is cleared. A refusal (no right, an invalid value, a conflict) is the tool's result. An accepted dry run is stored as a proposal for `proposal_ttl` seconds, bound to the conversation and its owner, and streams as a card the person applies.
+
+`list_resources` with `resource` lists the writes the person may propose on it, named `<resource>.<operation>` (create, update, delete, or an action named by the path after the record), with the fields each takes, and those a project excluded, with the reason. A field marked `#[Sensitive]` is never offered and is refused in a payload: the chat would set a value the person never saw. A relation takes an @id only, never a record written through it.
+
+The person applies a card with `POST /conversation_messages/{id}/apply`. The write runs once, as the person with their rights at that moment, and only while the record is as previewed and the proposal has not expired. The chat never reaches that route.
 
 ### Routes
 
@@ -195,9 +217,29 @@ Each route is the access expression's and the owner's only: another person's con
 | `GET /conversation_messages/{id}` | One message. |
 | `POST /conversation_messages/{id}/stop` | Stops an answer being written; a queued one ends at once. |
 | `POST /conversation_messages/{id}/regenerate` | Answers a question again, or a new version of it with `text`. |
-| `POST /conversation_messages/{id}/select` | Shows another version of a message. |
+| `POST /conversation_messages/{id}/select` | Shows another version of a message. Pending proposals of the messages no longer shown expire. |
+| `POST /conversation_messages/{id}/apply` | Applies a proposal of the message, `{"proposal": "prp_…"}`, and answers its card with the outcome. |
 
 An answer streams as server-sent events in the Vercel AI SDK UI message stream, version 1 (`x-vercel-ai-ui-message-stream: v1`), and ends with `data: [DONE]`. Each event has an id, so a client that lost the connection follows again from where it stopped. A refusal is a problem document with a translated `detail` and a `reason`: `chat.message_in_progress` (409), `chat.not_regenerable` (409), `chat.no_pending_tool_call` (409), `chat.tool_outputs_mismatch` (422), and `chat.personal_budget_exhausted` or `chat.budget_exhausted` (429) once a monthly budget is spent.
+
+A proposal streams as a `data-proposal` part, kept in the answer:
+
+```json
+{"type": "data-proposal", "id": "prp_8f3a0c2d19e4b7a6", "data": {
+  "proposal": "prp_8f3a0c2d19e4b7a6",
+  "operation": "tickets.update",
+  "kind": "update",
+  "target": "/tickets/12",
+  "preview": {"before": {"@id": "/tickets/12", "title": "Old"}, "after": {"title": "New"}},
+  "expiresAt": "2026-12-17T10:10:00+00:00",
+  "status": "pending",
+  "outcome": null
+}}
+```
+
+`kind` is `create`, `update`, `delete` or `action`; `target` is null for a create, and `preview.after` is null for a delete or an action, whose `preview.effect` is the operation's description. The preview is read as the chat, so sensitive fields are treated. `status` is `pending`, `applying`, `applied`, `failed` or `expired`; `outcome` is `{"applied": <the record read back>}` once applied, `{"reason": "<code>"}` once failed, and null otherwise. A message read later shows each card with its status read at that time.
+
+`apply` answers the same part with its new `status` and `outcome`, so a client replaces the card by its `id`. A refusal is a problem document whose `reason` is `proposal.<code>`, with a translated `detail` and the card as it now stands in `proposal`: `unknown_proposal` (404, also for a proposal of another conversation), `answer_in_progress`, `already_applied`, `already_failed`, `being_applied`, `stale` (the record changed since the preview) or `conflict` (409), `expired` (410), `denied` or `not_offered` (403), `not_found` (404), `validation` or `refused_by_resource` (422, in the resource's own words), `writes_disabled` (503) and `unknown_outcome` (500). The next question tells the model what became of each card.
 
 `clientTools` declares the tools the client runs on its own screen (name, description and JSON input schema). The model may call one: the call streams as `tool-input-available`, the answer ends `awaiting_client`, and the client sends the outputs back as `toolOutputs`.
 

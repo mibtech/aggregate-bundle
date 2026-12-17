@@ -5,6 +5,7 @@ namespace Mibtech\FoundryBundle\Chat;
 use Mibtech\FoundryBundle\Chat\Dto\ClientToolOutput;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessagePartType;
+use Mibtech\FoundryBundle\Chat\Write\ChatProposals;
 use Symfony\Component\HttpFoundation\ServerEvent;
 
 final class UiMessageStream
@@ -107,6 +108,14 @@ final class UiMessageStream
             'data' => ['tool' => $tool, 'resource' => $read->resource ?? $resource, 'label' => $label, 'state' => $step->value] + (null === $read ? [] : ['url' => $read->url]),
             'transient' => true,
         ]);
+    }
+
+    /** @param array<string, mixed> $card a `data-proposal` part, which stays in the answer */
+    public function proposal(array $card): void
+    {
+        $this->endText();
+        $this->kept = true;
+        $this->part($card);
     }
 
     /** @return list<array{tool: string, resource: string, url: string}> */
@@ -232,6 +241,7 @@ final class UiMessageStream
             'text-start' => $this->parts[] = ['type' => ConversationMessagePartType::Text->value, 'text' => ''],
             'text-delta' => $this->keepText($part['delta']),
             'data-tool-activity' => $this->keepRead((array) $part['data']),
+            ConversationMessagePartType::Proposal->value => $this->parts[] = ChatProposals::stored($part),
             'tool-input-available' => $this->parts[] = ['type' => ConversationMessagePartType::DynamicTool->value, 'toolCallId' => $part['toolCallId'], 'toolName' => $part['toolName'], 'state' => ConversationMessage::TOOL_AWAITING, 'input' => $part['input']],
             'tool-output-available', 'tool-output-error' => $this->settle($part['toolCallId'], $part['output'] ?? null, $part['errorText'] ?? null),
             default => null,

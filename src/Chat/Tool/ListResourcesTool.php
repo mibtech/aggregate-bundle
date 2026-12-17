@@ -3,6 +3,8 @@
 namespace Mibtech\FoundryBundle\Chat\Tool;
 
 use ApiPlatform\Metadata\Operation;
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
+use Mibtech\FoundryBundle\Chat\Write\WriteCatalog;
 
 final readonly class ListResourcesTool implements ToolInterface
 {
@@ -11,6 +13,7 @@ final readonly class ListResourcesTool implements ToolInterface
         private FieldDescriber $fields,
         private FilterDescriber $filters,
         private TreatedParameters $treated,
+        private WriteCatalog $writes,
         private ToolError $error,
     ) {
     }
@@ -25,9 +28,9 @@ final readonly class ListResourcesTool implements ToolInterface
         return <<<'TXT'
             Discover what you can read. No argument: the lists you may read, each with its purpose and
             whether it has an aggregate. `resource`: its filters, sort keys, fields with their kind,
-            whether items can be fetched, and what its aggregate offers. Call this before
-            query_collection when you do not know the list's name. A field missing from a row is empty
-            for that record.
+            whether items can be fetched, what its aggregate offers, and the writes you may propose on
+            it with the fields each takes. Call this before query_collection when you do not know the
+            list's name. A field missing from a row is empty for that record.
             TXT;
     }
 
@@ -42,7 +45,7 @@ final readonly class ListResourcesTool implements ToolInterface
         ];
     }
 
-    public function call(array $arguments): ToolResult
+    public function call(array $arguments, Conversation $conversation): ToolResult
     {
         $resource = $arguments['resource'] ?? null;
         if (\is_string($resource) && '' !== $resource) {
@@ -80,7 +83,35 @@ final readonly class ListResourcesTool implements ToolInterface
             'groupBy' => $aggregate->groupByFields(),
             'dates' => $aggregate->dates(),
             'measures' => $aggregate->measureFields(),
-        ]]));
+        ]]) + $this->writesOf($route));
+    }
+
+    /** @return array{writes?: list<array<string, mixed>>, notOffered?: list<array{operation: string, reason: string}>} */
+    private function writesOf(string $route): array
+    {
+        if (!$this->writes->isEnabled()) {
+            return [];
+        }
+        $writes = $notOffered = [];
+        foreach ($this->writes->forResource($route) as $write) {
+            if (!$this->writes->mayPropose($write)) {
+                continue;
+            }
+            $reason = $this->writes->exclusionOf($write);
+            if (null !== $reason) {
+                $notOffered[] = ['operation' => $write->operation, 'reason' => $reason];
+                continue;
+            }
+            $writes[] = array_filter([
+                'operation' => $write->operation,
+                'kind' => $write->kind,
+                'purpose' => $write->purpose(),
+                'fields' => $this->writes->fieldsOf($write),
+                'pathFields' => $write->pathFields,
+            ], static fn (mixed $value): bool => null !== $value && [] !== $value);
+        }
+
+        return array_filter(['writes' => $writes, 'notOffered' => $notOffered]);
     }
 
     /**

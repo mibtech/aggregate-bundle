@@ -22,6 +22,9 @@ final class TestKernel extends Kernel
 {
     use MicroKernelTrait;
 
+    /** The environment whose chat may not write. */
+    public const string WRITES_OFF = 'test_writes_off';
+
     public function registerBundles(): iterable
     {
         yield new FrameworkBundle();
@@ -55,7 +58,7 @@ final class TestKernel extends Kernel
         ]);
         $container->extension('security', [
             'password_hashers' => ['Symfony\Component\Security\Core\User\InMemoryUser' => 'plaintext'],
-            'role_hierarchy' => ['ROLE_ADMIN' => ['ROLE_USER']],
+            'role_hierarchy' => ['ROLE_ADMIN' => ['ROLE_USER', 'ROLE_TICKETS']],
             'providers' => [
                 'users' => ['memory' => ['users' => [
                     'user' => ['password' => 'user', 'roles' => ['ROLE_USER']],
@@ -87,7 +90,7 @@ final class TestKernel extends Kernel
             'title_model' => ScriptedPlatform::TITLE_MODEL,
             'budget' => ['per_person_month' => 100_000],
             'worker' => ['transport' => 'chat', 'statement_timeout_ms' => 25_000],
-            'tools' => ['reading_bound' => 3],
+            'tools' => ['reading_bound' => 3, 'writes_enabled' => self::WRITES_OFF !== $this->environment],
         ]]);
         $container->extension('api_platform', [
             'title' => 'Aggregate bundle test',
@@ -103,6 +106,7 @@ final class TestKernel extends Kernel
         $services->set(ScriptedPlatform::class);
         $services->set(HeaderAuthenticator::class);
         $services->load('Mibtech\FoundryBundle\Tests\Fixtures\Extension\\', __DIR__.'/Extension');
+        $services->load('Mibtech\FoundryBundle\Tests\Fixtures\State\\', __DIR__.'/State');
         $services->load('Mibtech\FoundryBundle\Tests\Fixtures\Worker\\', __DIR__.'/Worker')->exclude(__DIR__.'/Worker/ChatTurn.php');
         $services->set('test.orders_status_filter', SearchFilter::class)->arg('$properties', ['orders.status' => 'exact'])->tag('api_platform.filter');
     }

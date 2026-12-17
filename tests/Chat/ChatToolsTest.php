@@ -2,6 +2,7 @@
 
 namespace Mibtech\FoundryBundle\Tests\Chat;
 
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Extension\ChatIdentityInterface;
 use Mibtech\FoundryBundle\Chat\Tool\Toolbox;
 use Mibtech\FoundryBundle\Chat\Tool\ToolResult;
@@ -241,11 +242,13 @@ final class ChatToolsTest extends FoundryApiTestCase
     {
         $tokens = self::getContainer()->get('security.token_storage');
         \assert($tokens instanceof TokenStorageInterface);
-        $tokens->setToken(new UsernamePasswordToken(new InMemoryUser('admin', null, ['ROLE_ADMIN']), 'main', ['ROLE_ADMIN']));
-        self::assertDeclined('denied', $this->toolbox()->call('get_item', ['iri' => '/visits/'.$this->visit->id]), 'a person reads the real values, which never go to the model');
+        $admin = new InMemoryUser('admin', null, ['ROLE_ADMIN']);
+        $conversation = new Conversation($admin, new \DateTimeImmutable());
+        $tokens->setToken(new UsernamePasswordToken($admin, 'main', ['ROLE_ADMIN']));
+        self::assertDeclined('denied', $this->toolbox()->call('get_item', ['iri' => '/visits/'.$this->visit->id], $conversation), 'a person reads the real values, which never go to the model');
 
         $tokens->setToken(null);
-        self::assertDeclined('denied', $this->toolbox()->call('get_item', ['iri' => '/visits/'.$this->visit->id]));
+        self::assertDeclined('denied', $this->toolbox()->call('get_item', ['iri' => '/visits/'.$this->visit->id], $conversation));
     }
 
     public function testTheToolsDescribeThemselvesForTheModel(): void
@@ -255,7 +258,7 @@ final class ChatToolsTest extends FoundryApiTestCase
             $tools[$tool->name()] = $tool;
         }
 
-        self::assertSame(['aggregate', 'get_item', 'list_resources', 'query_collection'], self::sorted(array_keys($tools)));
+        self::assertSame(['aggregate', 'get_item', 'list_resources', 'propose', 'query_collection'], self::sorted(array_keys($tools)));
         foreach ($tools as $tool) {
             self::assertNotSame('', $tool->description());
             self::assertSame('object', $tool->inputSchema()['type']);
@@ -269,9 +272,10 @@ final class ChatToolsTest extends FoundryApiTestCase
     {
         $identity = self::getContainer()->get(ChatIdentityInterface::class);
         \assert($identity instanceof ChatIdentityInterface);
-        $identity->actAsChat(new InMemoryUser($user, null, 'admin' === $user ? ['ROLE_ADMIN'] : ['ROLE_USER']));
+        $person = new InMemoryUser($user, null, 'admin' === $user ? ['ROLE_ADMIN'] : ['ROLE_USER']);
+        $identity->actAsChat($person);
 
-        return $this->toolbox()->call($tool, $arguments);
+        return $this->toolbox()->call($tool, $arguments, new Conversation($person, new \DateTimeImmutable()));
     }
 
     private function toolbox(): Toolbox

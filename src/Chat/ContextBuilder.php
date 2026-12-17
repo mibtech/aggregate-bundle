@@ -26,13 +26,17 @@ final readonly class ContextBuilder
 
     /**
      * @param array{locale: string, timezone: string, query?: ?string} $context
+     * @param list<string>                                             $proposalOutcomes
      */
-    public function modelText(string $text, array $context): string
+    public function modelText(string $text, array $context, array $proposalOutcomes = []): string
     {
         $today = $this->clock->now()->setTimezone(new \DateTimeZone($context['timezone']))->format('Y-m-d');
         $preamble = \sprintf('Reply in the language the message below is written in; only when it shows none, in %s. Time zone: %s. Today: %s.', $this->settings->languageOf($context['locale']), $context['timezone'], $today);
         if (null !== ($context['query'] ?? null)) {
             $preamble .= "\nPage open while asking, background and not part of the question: ".$context['query'];
+        }
+        foreach ($proposalOutcomes as $outcome) {
+            $preamble .= "\n".$outcome;
         }
 
         return $preamble."\n\n".$text;

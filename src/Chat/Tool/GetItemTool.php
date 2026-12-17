@@ -2,15 +2,13 @@
 
 namespace Mibtech\FoundryBundle\Chat\Tool;
 
-use Symfony\Component\Routing\Exception\ExceptionInterface as RoutingException;
-use Symfony\Component\Routing\Matcher\UrlMatcher;
-use Symfony\Component\Routing\RouterInterface;
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 
 final readonly class GetItemTool implements ToolInterface
 {
     public function __construct(
         private ResourceCatalog $catalog,
-        private RouterInterface $router,
+        private IriRouteMatcher $routes,
         private SubRequestReader $reader,
         private ToolError $error,
     ) {
@@ -42,11 +40,11 @@ final readonly class GetItemTool implements ToolInterface
         ];
     }
 
-    public function call(array $arguments): ToolResult
+    public function call(array $arguments, Conversation $conversation): ToolResult
     {
         $iri = \is_string($arguments['iri'] ?? null) ? $arguments['iri'] : '';
         $path = parse_url($iri, \PHP_URL_PATH);
-        $operationName = \is_string($path) && '' !== $path ? $this->match($path)['_api_operation_name'] ?? null : null;
+        $operationName = $this->routes->match($iri)['_api_operation_name'] ?? null;
         if (!\is_string($path) || !\is_string($operationName) || !$this->catalog->isItemOperation($operationName)) {
             return $this->error->outOfBoundaryIri($iri);
         }
@@ -57,22 +55,5 @@ final readonly class GetItemTool implements ToolInterface
         }
 
         return ToolResult::read(LeanRows::of($this->reader->body($response)), trim(\dirname($path), '/'), $path);
-    }
-
-    /**
-     * The route an @id reads through, matched under a GET context without changing the shared one.
-     *
-     * @return array<string, mixed>
-     */
-    private function match(string $path): array
-    {
-        $context = clone $this->router->getContext();
-        $context->setMethod('GET');
-
-        try {
-            return new UrlMatcher($this->router->getRouteCollection(), $context)->match($path);
-        } catch (RoutingException) {
-            return [];
-        }
     }
 }

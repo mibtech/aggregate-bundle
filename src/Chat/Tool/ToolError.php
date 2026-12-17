@@ -110,6 +110,39 @@ final readonly class ToolError
         };
     }
 
+    /** @param list<string> $valid */
+    public function unknownOperation(string $resource, string $operation, array $valid): ToolResult
+    {
+        return ToolResult::declined(\sprintf(
+            "'%s' is not an operation of '%s' you may propose. Operations you may propose on %s: %s.",
+            $operation,
+            $resource,
+            $resource,
+            [] === $valid ? 'none' : implode(', ', $valid),
+        ), 'unknown_operation', ['resource' => $resource]);
+    }
+
+    public function operationNotOffered(string $name, string $reason): ToolResult
+    {
+        return ToolResult::declined(\sprintf("'%s' is not offered in the chat: %s. The person makes this change in the application.", $name, $reason), 'operation_not_offered');
+    }
+
+    /** @param list<string> $fields */
+    public function notWritableField(string $operation, string $field, array $fields): ToolResult
+    {
+        return ToolResult::declined(\sprintf("'%s' is not a field of '%s'. Fields: %s. Correct the payload and propose again.", $field, $operation, [] === $fields ? 'none' : implode(', ', $fields)), 'not_writable_field');
+    }
+
+    public function notAnIri(string $field): ToolResult
+    {
+        return $this->invalidValue(\sprintf("'%s' takes the @id of a record, as query_collection or get_item serves it, never a record to write through it.", $field));
+    }
+
+    public function validation(string $violations): ToolResult
+    {
+        return ToolResult::declined($violations."\nCorrect the payload and propose again.", 'validation');
+    }
+
     public function internal(): ToolResult
     {
         return ToolResult::declined('The tool could not complete the request due to an internal error.', 'internal');

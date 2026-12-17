@@ -2,6 +2,7 @@
 
 namespace Mibtech\FoundryBundle\Chat\Tool;
 
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Extension\ChatIdentityInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
@@ -38,7 +39,7 @@ final readonly class Toolbox
      *
      * @param array<string, mixed> $arguments
      */
-    public function call(string $name, array $arguments): ToolResult
+    public function call(string $name, array $arguments, Conversation $conversation): ToolResult
     {
         $tool = $this->tools[$name] ?? null;
         if (null === $tool) {
@@ -56,7 +57,7 @@ final readonly class Toolbox
         }
 
         try {
-            return $tool->call($arguments);
+            return $tool->call($arguments, $conversation);
         } catch (\Throwable $e) {
             $this->logger->error('Chat tool "{tool}" failed: {message}', ['tool' => $name, 'message' => $e->getMessage(), 'exception' => $e]);
 

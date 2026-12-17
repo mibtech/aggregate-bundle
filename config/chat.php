@@ -16,6 +16,7 @@ use Mibtech\FoundryBundle\Chat\ConversationTitler;
 use Mibtech\FoundryBundle\Chat\Doctrine\ConversationOwnerExtension;
 use Mibtech\FoundryBundle\Chat\Doctrine\WriteProposalSchemaListener;
 use Mibtech\FoundryBundle\Chat\Extension\ChatIdentityInterface;
+use Mibtech\FoundryBundle\Chat\Extension\WriteExclusionProviderInterface;
 use Mibtech\FoundryBundle\Chat\Extension\WritePolicyInterface;
 use Mibtech\FoundryBundle\Chat\LostAnswers;
 use Mibtech\FoundryBundle\Chat\Message\WriteAnswer;
@@ -27,7 +28,9 @@ use Mibtech\FoundryBundle\Chat\Repository\ConversationRepository;
 use Mibtech\FoundryBundle\Chat\Scheduler\PurgeConversations;
 use Mibtech\FoundryBundle\Chat\Scheduler\ReapLostAnswers;
 use Mibtech\FoundryBundle\Chat\Security\ChatAccessVoter;
+use Mibtech\FoundryBundle\Chat\Serializer\ConversationMessageNormalizer;
 use Mibtech\FoundryBundle\Chat\ShownThread;
+use Mibtech\FoundryBundle\Chat\State\ApplyProposalProcessor;
 use Mibtech\FoundryBundle\Chat\State\ConversationDeleteProcessor;
 use Mibtech\FoundryBundle\Chat\State\ConversationRenameProcessor;
 use Mibtech\FoundryBundle\Chat\State\ConversationStreamProvider;
@@ -40,8 +43,10 @@ use Mibtech\FoundryBundle\Chat\Tool\AggregateTool;
 use Mibtech\FoundryBundle\Chat\Tool\FieldDescriber;
 use Mibtech\FoundryBundle\Chat\Tool\FilterDescriber;
 use Mibtech\FoundryBundle\Chat\Tool\GetItemTool;
+use Mibtech\FoundryBundle\Chat\Tool\IriRouteMatcher;
 use Mibtech\FoundryBundle\Chat\Tool\ListParameters;
 use Mibtech\FoundryBundle\Chat\Tool\ListResourcesTool;
+use Mibtech\FoundryBundle\Chat\Tool\ProposeTool;
 use Mibtech\FoundryBundle\Chat\Tool\QueryCollectionTool;
 use Mibtech\FoundryBundle\Chat\Tool\ResourceCatalog;
 use Mibtech\FoundryBundle\Chat\Tool\SubRequestReader;
@@ -54,6 +59,13 @@ use Mibtech\FoundryBundle\Chat\UserRightsWritePolicy;
 use Mibtech\FoundryBundle\Chat\Validator\ChatLanguageValidator;
 use Mibtech\FoundryBundle\Chat\Validator\ChatMessageLengthValidator;
 use Mibtech\FoundryBundle\Chat\Validator\ClientToolsValidator;
+use Mibtech\FoundryBundle\Chat\Write\ChatProposals;
+use Mibtech\FoundryBundle\Chat\Write\DryRun;
+use Mibtech\FoundryBundle\Chat\Write\DryRunContextBuilder;
+use Mibtech\FoundryBundle\Chat\Write\WriteCatalog;
+use Mibtech\FoundryBundle\Chat\Write\WriteExclusions;
+use Mibtech\FoundryBundle\Chat\Write\WriteProposalStore;
+use Mibtech\FoundryBundle\Chat\Write\WriteRouteResolver;
 use Mibtech\FoundryBundle\MibtechFoundryBundle;
 use Mibtech\FoundryBundle\Sensitivity\DirectCaller;
 use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldResolver;
@@ -85,7 +97,10 @@ return static function (ContainerConfigurator $container): void {
     $services->set(ToolError::class);
 
     $services->set(SubRequestReader::class)
-        ->args([service('http_kernel'), service('request_stack'), service('translator')]);
+        ->args([service('http_kernel'), service('request_stack'), service('translator'), service('doctrine.orm.entity_manager')]);
+
+    $services->set(IriRouteMatcher::class)
+        ->args([service('router')]);
 
     $services->set(ResourceCatalog::class)
         ->args([
@@ -108,17 +123,58 @@ return static function (ContainerConfigurator $container): void {
             service(SensitiveFieldResolver::class),
             service(ResourceCatalog::class),
             service('doctrine'),
+            service('validator'),
         ]);
 
     $services->set(FilterDescriber::class)
         ->args([service(TreatedParameters::class)]);
 
+    $services->set(WriteExclusions::class)
+        ->args([tagged_iterator(WriteExclusionProviderInterface::TAG)]);
+
+    $services->set(WriteCatalog::class)
+        ->args([
+            service('api_platform.metadata.resource.name_collection_factory'),
+            service('api_platform.metadata.resource.metadata_collection_factory'),
+            service(FieldDescriber::class),
+            service(WritePolicyInterface::class),
+            service(WriteExclusions::class),
+            service('security.token_storage'),
+            service('api_platform.security.resource_access_checker')->nullOnInvalid(),
+            param('mibtech_foundry.chat.tools.writes_enabled'),
+        ]);
+
+    $services->set(WriteRouteResolver::class)
+        ->args([service(IriRouteMatcher::class)]);
+
+    $services->set(WriteProposalStore::class)
+        ->args([service('doctrine.orm.entity_manager'), service('clock'), param('mibtech_foundry.chat.tools.proposal_ttl')]);
+
+    $services->set(ChatProposals::class)
+        ->args([service(WriteProposalStore::class), service('clock')]);
+
+    $services->set(DryRun::class)
+        ->decorate('api_platform.state_processor.locator')
+        ->args([service('.inner')]);
+
+    $services->set(DryRunContextBuilder::class)
+        ->decorate('api_platform.serializer.context_builder')
+        ->args([service('.inner')]);
+
+    $services->set(ConversationMessageNormalizer::class)
+        ->args([service(ChatProposals::class)])
+        ->tag('serializer.normalizer', ['priority' => 64]);
+
     $services->set(ListResourcesTool::class)
-        ->args([service(ResourceCatalog::class), service(FieldDescriber::class), service(FilterDescriber::class), service(TreatedParameters::class), service(ToolError::class)])
+        ->args([service(ResourceCatalog::class), service(FieldDescriber::class), service(FilterDescriber::class), service(TreatedParameters::class), service(WriteCatalog::class), service(ToolError::class)])
         ->tag(ToolInterface::TAG);
 
     $services->set(GetItemTool::class)
-        ->args([service(ResourceCatalog::class), service('router'), service(SubRequestReader::class), service(ToolError::class)])
+        ->args([service(ResourceCatalog::class), service(IriRouteMatcher::class), service(SubRequestReader::class), service(ToolError::class)])
+        ->tag(ToolInterface::TAG);
+
+    $services->set(ProposeTool::class)
+        ->args([service(WriteCatalog::class), service(WriteRouteResolver::class), service(WriteProposalStore::class), service(SubRequestReader::class), service(ToolError::class)])
         ->tag(ToolInterface::TAG);
 
     $services->set(QueryCollectionTool::class)
@@ -193,7 +249,7 @@ return static function (ContainerConfigurator $container): void {
         ->args([service(LostAnswers::class), service('clock')]);
 
     $services->set(ShownThread::class)
-        ->args([service('translator')]);
+        ->args([service(ChatProposals::class), service('translator')]);
 
     $services->set(AnswerLauncher::class)
         ->args([
@@ -268,6 +324,7 @@ return static function (ContainerConfigurator $container): void {
         ->args([
             service(AnswerLauncher::class),
             service(ContextBuilder::class),
+            service(ChatProposals::class),
             service(ConversationLock::class),
             service(ConversationRepository::class),
             service(ConversationMessageRepository::class),
@@ -282,6 +339,7 @@ return static function (ContainerConfigurator $container): void {
         ->args([
             service(AnswerLauncher::class),
             service(ContextBuilder::class),
+            service(ChatProposals::class),
             service(ConversationLock::class),
             service(ShownThread::class),
             service(ConversationRepository::class),
@@ -298,6 +356,20 @@ return static function (ContainerConfigurator $container): void {
             service(ConversationRepository::class),
             service('doctrine.orm.entity_manager'),
             service('translator'),
+        ])
+        ->tag('api_platform.state_processor');
+
+    $services->set(ApplyProposalProcessor::class)
+        ->args([
+            service(WriteProposalStore::class),
+            service(WriteCatalog::class),
+            service(WriteRouteResolver::class),
+            service(SubRequestReader::class),
+            service(ChatProposals::class),
+            service(ChatIdentityInterface::class),
+            service('security.token_storage'),
+            service('translator'),
+            service('clock'),
         ])
         ->tag('api_platform.state_processor');
 
