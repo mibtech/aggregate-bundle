@@ -10,11 +10,9 @@ use Mibtech\FoundryBundle\Aggregate\Doctrine\Dql\OverAllGroups;
 use Mibtech\FoundryBundle\Aggregate\Extension\FieldPolicyInterface;
 use Mibtech\FoundryBundle\Aggregate\Extension\GroupByExpanderInterface;
 use Mibtech\FoundryBundle\Chat\ChatSettings;
-use Mibtech\FoundryBundle\Chat\ChatSpend;
 use Mibtech\FoundryBundle\Chat\CostWeights;
 use Mibtech\FoundryBundle\Chat\Extension\WriteExclusionProviderInterface;
 use Mibtech\FoundryBundle\Chat\Message\WriteAnswer;
-use Mibtech\FoundryBundle\Chat\MeteredPlatform;
 use Mibtech\FoundryBundle\Chat\Tool\ProposeTool;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Symfony\Component\Config\Definition\Processor;
@@ -26,14 +24,11 @@ use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigura
 use Symfony\Component\Security\Core\User\UserInterface;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\inline_service;
-use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 
 #[RequiredBundle(DoctrineBundle::class)]
 #[RequiredBundle(ApiPlatformBundle::class)]
 final class MibtechFoundryBundle extends AbstractBundle
 {
-    public const string ANTHROPIC_PLATFORM = 'mibtech_foundry.chat.anthropic_platform';
-
     private const string SYSTEM_PROMPT = <<<'PROMPT'
         You answer questions about this application's data for a person signed in to it. You read the data only through your tools, with that person's rights.
 
@@ -60,9 +55,12 @@ final class MibtechFoundryBundle extends AbstractBundle
                     ->children()
                         ->stringNode('user_class')->info('The entity of the people who chat.')->defaultNull()->end()
                         ->stringNode('access_expression')->info('Who may use the chat.')->defaultValue("is_granted('chat:use')")->cannotBeEmpty()->end()
-                        ->stringNode('platform')->info('The service id of the Symfony AI platform the chat calls.')->defaultValue(self::ANTHROPIC_PLATFORM)->cannotBeEmpty()->end()
-                        ->stringNode('model')->info('The model that answers. Required when the chat is enabled.')->defaultNull()->end()
+                        ->stringNode('model')->info('The Claude model that answers.')->defaultValue('claude-opus-5-5')->cannotBeEmpty()->end()
                         ->stringNode('title_model')->info('The model that titles a conversation; the chat\'s model when null.')->defaultNull()->end()
+                        ->enumNode('effort')->info('How much the model thinks and writes, sent as output_config.effort.')->values(['low', 'medium', 'high', 'xhigh', 'max'])->defaultValue('medium')->end()
+                        ->booleanNode('web_search')->info('Lets the model search the web. Off: the model holds the person\'s data, and a page could get it to send that data out.')->defaultFalse()->end()
+                        ->booleanNode('web_fetch')->info('Lets the model read a web page whose address the person wrote or a web search found. Off for the same reason as web_search.')->defaultFalse()->end()
+                        ->integerNode('web_max_uses')->info('The most web searches, and the most web fetches, one call of the model may make.')->defaultValue(5)->min(1)->end()
                         ->stringNode('system_prompt')->info('What the model is told before every conversation.')->defaultValue(self::SYSTEM_PROMPT)->cannotBeEmpty()->end()
                         ->arrayNode('languages')
                             ->info('The locales an answer may be written in, each with its language name for the model.')
@@ -91,6 +89,7 @@ final class MibtechFoundryBundle extends AbstractBundle
                                         ->floatNode('cache_write')->defaultValue(1.25)->min(0)->end()
                                         ->floatNode('cache_read')->defaultValue(0.1)->min(0)->end()
                                         ->floatNode('output')->defaultValue(5.0)->min(0)->end()
+                                        ->floatNode('web_search')->info('One web search, $10 per 1,000: 2,500 input tokens at Claude Opus 5.5\'s $4 per million.')->defaultValue(2500.0)->min(0)->end()
                                     ->end()
                                 ->end()
                             ->end()
@@ -114,10 +113,6 @@ final class MibtechFoundryBundle extends AbstractBundle
                     ->validate()
                         ->ifTrue(static fn (array $chat): bool => $chat['enabled'] && null === $chat['user_class'])
                         ->thenInvalid('mibtech_foundry.chat.user_class is required when the chat is enabled.')
-                    ->end()
-                    ->validate()
-                        ->ifTrue(static fn (array $chat): bool => $chat['enabled'] && \in_array($chat['model'], [null, ''], true))
-                        ->thenInvalid('mibtech_foundry.chat.model is required when the chat is enabled.')
                     ->end()
                 ->end()
             ->end();
@@ -178,6 +173,10 @@ final class MibtechFoundryBundle extends AbstractBundle
             $configurator->services()->set(ChatSettings::class)->args([
                 $chat['model'],
                 $chat['title_model'] ?? $chat['model'],
+                $chat['effort'],
+                $chat['web_search'],
+                $chat['web_fetch'],
+                $chat['web_max_uses'],
                 $chat['system_prompt'],
                 $chat['languages'],
                 $chat['max_message_chars'],
@@ -189,11 +188,9 @@ final class MibtechFoundryBundle extends AbstractBundle
                 $chat['purge_days'],
                 $chat['budget']['per_person_month'],
                 $chat['budget']['per_month'],
-                inline_service(CostWeights::class)->args([$weights['input'], $weights['cache_write'], $weights['cache_read'], $weights['output']]),
+                inline_service(CostWeights::class)->args([$weights['input'], $weights['cache_write'], $weights['cache_read'], $weights['output'], $weights['web_search']]),
                 $chat['worker']['statement_timeout_ms'],
             ]);
-            $configurator->services()->set(MeteredPlatform::class)
-                ->args([service($chat['platform']), service(ChatSpend::class), service(ChatSettings::class)]);
         }
     }
 

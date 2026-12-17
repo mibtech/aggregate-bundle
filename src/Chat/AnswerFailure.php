@@ -2,11 +2,11 @@
 
 namespace Mibtech\FoundryBundle\Chat;
 
-use Symfony\AI\Platform\Exception\ExceedContextSizeException;
-use Symfony\AI\Platform\Exception\IncompleteStreamException;
-use Symfony\AI\Platform\Exception\MaxOutputTokensException;
-use Symfony\AI\Platform\Exception\RateLimitExceededException;
-use Symfony\AI\Platform\Exception\ServerException;
+use Anthropic\Core\Exceptions\APIConnectionException;
+use Anthropic\Core\Exceptions\APIStatusException;
+use Anthropic\Core\Exceptions\BadRequestException;
+use Anthropic\Core\Exceptions\InternalServerException;
+use Anthropic\Core\Exceptions\RateLimitException;
 
 final class AnswerFailure
 {
@@ -22,17 +22,30 @@ final class AnswerFailure
     {
         return match (true) {
             $failure instanceof ChatBudgetExhausted => $failure->errorCode,
-            $failure instanceof MaxOutputTokensException => 'chat.truncated',
-            $failure instanceof ExceedContextSizeException => 'chat.context_exceeded',
+            $failure instanceof AnswerCut && \in_array($failure->stopReason, ['max_tokens', 'pause_turn'], true) => 'chat.truncated',
+            $failure instanceof NotResumable => 'chat.not_resumable',
+            $failure instanceof AnswerCut && 'model_context_window_exceeded' === $failure->stopReason,
+            $failure instanceof BadRequestException && str_contains((string) $failure->getAPIMessage(), 'prompt is too long') => 'chat.context_exceeded',
             default => 'chat.provider_failed',
         };
     }
 
     public static function retryAfterSeconds(\Throwable $failure): ?int
     {
+        if ($failure instanceof RateLimitException || ($failure instanceof APIStatusException && 'rate_limit_error' === $failure->getType())) {
+            $retryAfter = $failure->response?->getHeaderLine('retry-after') ?? '';
+            if (!is_numeric($retryAfter)) {
+                return self::OVERLOAD_RETRY_SECONDS;
+            }
+
+            return (int) $retryAfter <= self::LONGEST_RETRY_WAIT_SECONDS ? (int) $retryAfter : null;
+        }
+
         return match (true) {
-            $failure instanceof RateLimitExceededException => $failure->getRetryAfter() <= self::LONGEST_RETRY_WAIT_SECONDS ? $failure->getRetryAfter() : null,
-            $failure instanceof ServerException, $failure instanceof IncompleteStreamException => self::OVERLOAD_RETRY_SECONDS,
+            $failure instanceof InternalServerException,
+            $failure instanceof APIStatusException && \in_array($failure->getType(), ['overloaded_error', 'api_error'], true),
+            $failure instanceof APIConnectionException,
+            $failure instanceof AnswerCut && null === $failure->stopReason => self::OVERLOAD_RETRY_SECONDS,
             default => null,
         };
     }

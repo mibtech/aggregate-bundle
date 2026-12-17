@@ -1,14 +1,15 @@
 <?php
 
+use Anthropic\Client;
 use Mibtech\FoundryBundle\Chat\AnswerEvents;
 use Mibtech\FoundryBundle\Chat\AnswerLauncher;
 use Mibtech\FoundryBundle\Chat\AnswerTail;
 use Mibtech\FoundryBundle\Chat\ChatAfterAnswer;
-use Mibtech\FoundryBundle\Chat\ChatAgentFactory;
 use Mibtech\FoundryBundle\Chat\ChatJobFailedListener;
 use Mibtech\FoundryBundle\Chat\ChatSettings;
 use Mibtech\FoundryBundle\Chat\ChatSpend;
 use Mibtech\FoundryBundle\Chat\ChatStream;
+use Mibtech\FoundryBundle\Chat\Claude;
 use Mibtech\FoundryBundle\Chat\ContextBuilder;
 use Mibtech\FoundryBundle\Chat\ContextTrimmer;
 use Mibtech\FoundryBundle\Chat\ConversationLock;
@@ -21,7 +22,6 @@ use Mibtech\FoundryBundle\Chat\Extension\WritePolicyInterface;
 use Mibtech\FoundryBundle\Chat\LostAnswers;
 use Mibtech\FoundryBundle\Chat\Message\WriteAnswer;
 use Mibtech\FoundryBundle\Chat\MessageHandler\WriteAnswerHandler;
-use Mibtech\FoundryBundle\Chat\MeteredPlatform;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationMessageEventRepository;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationMessageRepository;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationRepository;
@@ -66,11 +66,8 @@ use Mibtech\FoundryBundle\Chat\Write\WriteCatalog;
 use Mibtech\FoundryBundle\Chat\Write\WriteExclusions;
 use Mibtech\FoundryBundle\Chat\Write\WriteProposalStore;
 use Mibtech\FoundryBundle\Chat\Write\WriteRouteResolver;
-use Mibtech\FoundryBundle\MibtechFoundryBundle;
 use Mibtech\FoundryBundle\Sensitivity\DirectCaller;
 use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldResolver;
-use Symfony\AI\Platform\Bridge\Anthropic\Factory as AnthropicFactory;
-use Symfony\AI\Platform\Platform;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 
@@ -188,9 +185,9 @@ return static function (ContainerConfigurator $container): void {
     $services->set(Toolbox::class)
         ->args([tagged_iterator(ToolInterface::TAG), service('security.token_storage'), service(ChatIdentityInterface::class), service(ToolError::class), service('logger')]);
 
-    $services->set(MibtechFoundryBundle::ANTHROPIC_PLATFORM, Platform::class)
-        ->factory([AnthropicFactory::class, 'createPlatform'])
-        ->args([env('ANTHROPIC_API_KEY'), service('http_client')->nullOnInvalid()]);
+    // The chat retries a call itself, only while nothing of the answer has streamed.
+    $services->set('mibtech_foundry.chat.anthropic_client', Client::class)
+        ->args(['$apiKey' => env('ANTHROPIC_API_KEY'), '$requestOptions' => ['maxRetries' => 0]]);
 
     $services->set(ChatAccessVoter::class)
         ->args([service('security.authorization_checker'), service(DirectCaller::class), param('mibtech_foundry.chat.access_expression')])
@@ -212,17 +209,17 @@ return static function (ContainerConfigurator $container): void {
 
     $services->set(TurnRecord::class);
 
-    $services->set(ChatAgentFactory::class)
-        ->args([service(MeteredPlatform::class), service(ChatSettings::class)]);
+    $services->set(Claude::class)
+        ->args([service('mibtech_foundry.chat.anthropic_client'), service(ChatSpend::class), service(ChatSettings::class)]);
 
     $services->set(ContextBuilder::class)
         ->args([service(TurnRecord::class), service(ChatSettings::class), service('clock')]);
 
     $services->set(ContextTrimmer::class)
-        ->args([service(ChatAgentFactory::class), service(TurnRecord::class), service(ChatSettings::class)]);
+        ->args([service(Claude::class), service(TurnRecord::class), service(ChatSettings::class)]);
 
     $services->set(ConversationTitler::class)
-        ->args([service(ChatAgentFactory::class), service(ChatSettings::class)]);
+        ->args([service(Claude::class), service(ChatSettings::class)]);
 
     $services->set(StopSignal::class)
         ->args([service('doctrine.orm.entity_manager'), service('clock')]);
@@ -266,7 +263,7 @@ return static function (ContainerConfigurator $container): void {
 
     $services->set(ChatStream::class)
         ->args([
-            service(ChatAgentFactory::class),
+            service(Claude::class),
             service(Toolbox::class),
             service(StopSignal::class),
             service(ChatSpend::class),

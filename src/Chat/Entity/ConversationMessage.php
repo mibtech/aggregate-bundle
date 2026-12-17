@@ -181,9 +181,12 @@ class ConversationMessage
             'items' => [
                 'type' => 'object',
                 'properties' => [
-                    'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::Reasoning->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value]],
+                    'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::Reasoning->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value, ConversationMessagePartType::SourceUrl->value]],
                     'id' => ['type' => 'string'],
                     'text' => ['type' => 'string', 'description' => 'A text, or a reasoning: a summary of what the model thought.'],
+                    'sourceId' => ['type' => 'string'],
+                    'url' => ['type' => 'string', 'description' => 'A source: the page a web search or a web fetch read.'],
+                    'title' => ['type' => 'string'],
                     'toolCallId' => ['type' => 'string'],
                     'toolName' => ['type' => 'string'],
                     'state' => ['type' => 'string', 'enum' => [self::PART_DONE, self::TOOL_AWAITING, self::TOOL_APPROVAL_REQUESTED, self::TOOL_APPROVAL_RESPONDED, self::TOOL_DONE, self::TOOL_FAILED, self::TOOL_DENIED]],
