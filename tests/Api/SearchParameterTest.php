@@ -3,6 +3,7 @@
 namespace Mibtech\FoundryBundle\Tests\Api;
 
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Order;
 
 final class SearchParameterTest extends FoundryApiTestCase
 {
@@ -36,6 +37,51 @@ final class SearchParameterTest extends FoundryApiTestCase
         self::assertSame([], $this->names('/customers?segmentQ=gold', 'user'));
         self::assertResponseIsSuccessful();
         self::assertSame(['Acme'], $this->names('/customers?segmentQ=gold', 'admin'));
+    }
+
+    public function testSearchesARelatedFieldWithNoReadRule(): void
+    {
+        $this->persistOrders();
+
+        self::assertSame(['by name'], $this->statuses('/orders?q=bolt', 'user'));
+        self::assertSame(['by name'], $this->statuses('/orders?q=bolt', 'admin'));
+    }
+
+    public function testLeavesOutARelatedFieldWhoseRuleDeniesTheUser(): void
+    {
+        $this->persistOrders();
+
+        self::assertSame([], $this->statuses('/orders?q=gold', 'user'));
+        self::assertResponseIsSuccessful();
+        self::assertSame(['by segment'], $this->statuses('/orders?q=gold', 'admin'));
+    }
+
+    public function testLeavesOutEveryFieldThroughARelationThatDeniesTheUser(): void
+    {
+        $this->persistOrders();
+
+        self::assertSame([], $this->statuses('/orders?q=zinc', 'user'));
+        self::assertResponseIsSuccessful();
+        self::assertSame(['by partner'], $this->statuses('/orders?q=zinc', 'admin'));
+    }
+
+    private function persistOrders(): void
+    {
+        [$bolt, $plain, $zinc] = [new Customer('Bolt'), new Customer('Plain'), new Customer('Zinc')];
+        $gold = new Customer('Mint');
+        $gold->segment = 'gold';
+        $byPartner = new Order($plain, 'by partner');
+        $byPartner->partner = $zinc;
+        self::persist($bolt, $plain, $zinc, $gold, new Order($bolt, 'by name'), new Order($gold, 'by segment'), $byPartner);
+    }
+
+    /** @return list<string> */
+    private function statuses(string $uri, string $user): array
+    {
+        $statuses = array_column(self::get($uri, $user)['member'], 'status');
+        sort($statuses);
+
+        return $statuses;
     }
 
     /** @return list<string> */
