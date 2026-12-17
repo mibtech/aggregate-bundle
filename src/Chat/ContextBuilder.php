@@ -7,9 +7,6 @@ use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageRole;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageStatus;
 use Psr\Clock\ClockInterface;
-use Symfony\AI\Platform\Message\Message;
-use Symfony\AI\Platform\Message\MessageBag;
-use Symfony\AI\Platform\Message\ToolCallMessage;
 
 final readonly class ContextBuilder
 {
@@ -42,11 +39,14 @@ final readonly class ContextBuilder
         return $preamble."\n\n".$text;
     }
 
-    public function build(Conversation $conversation, ConversationMessage $answer): MessageBag
+    /**
+     * @return list<array{role: string, content: mixed}>
+     */
+    public function build(Conversation $conversation, ConversationMessage $answer): array
     {
-        $bag = new MessageBag();
+        $messages = [];
         if (null !== $conversation->getSummary()) {
-            $bag = $bag->with(Message::ofUser(self::SUMMARY_PREFIX.$conversation->getSummary()));
+            $messages[] = ['role' => 'user', 'content' => self::SUMMARY_PREFIX.$conversation->getSummary()];
         }
 
         foreach ($conversation->getThread() as $message) {
@@ -55,30 +55,45 @@ final readonly class ContextBuilder
             }
 
             if (ConversationMessageRole::User === $message->getRole()) {
-                $bag = $bag->with(Message::ofUser($message->getModelText() ?? $message->getText()));
+                $messages[] = ['role' => 'user', 'content' => $message->getModelText() ?? $message->getText()];
 
                 continue;
             }
 
-            if (self::isWholeTurn($message)) {
+            $replayed = ConversationMessageStatus::Complete === $message->getStatus() ? $this->turnRecord->messages($message->getTurnRecord() ?? []) : [];
+            if ([] !== $replayed) {
                 $cleared = $conversation->hasClearedResultsOf($message);
-                foreach ($this->turnRecord->messages($message->getTurnRecord() ?? []) as $replayed) {
-                    $bag = $bag->with($cleared && $replayed instanceof ToolCallMessage ? Message::ofToolCall($replayed->getToolCall(), self::CLEARED_RESULT) : $replayed);
+                foreach ($replayed as $turnMessage) {
+                    $messages[] = $cleared ? self::withClearedResults($turnMessage) : $turnMessage;
                 }
 
                 continue;
             }
 
             if ('' !== $message->getText()) {
-                $bag = $bag->with(Message::ofAssistant($message->getText()));
+                $messages[] = ['role' => 'assistant', 'content' => $message->getText()];
             }
         }
 
-        return $bag;
+        return $messages;
     }
 
-    private static function isWholeTurn(ConversationMessage $answer): bool
+    /**
+     * @param array{role: string, content: mixed} $message
+     *
+     * @return array{role: string, content: mixed}
+     */
+    private static function withClearedResults(array $message): array
     {
-        return ConversationMessageStatus::Complete === $answer->getStatus() && [] !== ($answer->getTurnRecord() ?? []);
+        if (!\is_array($message['content'])) {
+            return $message;
+        }
+        foreach ($message['content'] as $i => $block) {
+            if ('tool_result' === ($block['type'] ?? null)) {
+                $message['content'][$i]['content'] = self::CLEARED_RESULT;
+            }
+        }
+
+        return $message;
     }
 }

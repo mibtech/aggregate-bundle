@@ -2,8 +2,8 @@
 
 namespace Mibtech\FoundryBundle\Chat\Entity;
 
+use Anthropic\Beta\Messages\BetaMessage;
 use Doctrine\ORM\Mapping as ORM;
-use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
 
 #[ORM\Embeddable]
 final readonly class TokenSpend
@@ -24,13 +24,14 @@ final readonly class TokenSpend
     ) {
     }
 
-    public static function of(TokenUsageInterface $usage, string $requestedModel): self
+    public static function of(BetaMessage $message): self
     {
-        $input = (int) $usage->getPromptTokens();
-        $cached = (int) $usage->getCacheReadTokens();
-        $cacheWritten = (int) $usage->getCacheCreationTokens();
+        $usage = $message->usage;
+        $input = $usage->inputTokens;
+        $cached = (int) $usage->cacheReadInputTokens;
+        $cacheWritten = (int) $usage->cacheCreationInputTokens;
 
-        return new self($usage->getModel() ?? $requestedModel, $input, (int) $usage->getCompletionTokens(), $cached, $cacheWritten, $input + $cached + $cacheWritten);
+        return new self($message->model, $input, $usage->outputTokens, $cached, $cacheWritten, $input + $cached + $cacheWritten);
     }
 
     public function addCost(self $other): self

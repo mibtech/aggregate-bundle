@@ -2,41 +2,62 @@
 
 namespace Mibtech\FoundryBundle\Chat;
 
-use Symfony\AI\Platform\Message\MessageInterface;
-use Symfony\AI\Platform\Serializer\MessageNormalizer;
-use Symfony\Component\Serializer\Serializer;
-
+/**
+ * Each content is kept as its JSON text: decoded by the column, an empty tool input would come back
+ * as a list, and the replayed turn would differ from the one its thinking blocks were signed for.
+ */
 final class TurnRecord
 {
-    private readonly Serializer $serializer;
-
-    public function __construct()
-    {
-        $this->serializer = new Serializer([new MessageNormalizer()]);
-    }
-
     /**
-     * @param list<MessageInterface> $messages
+     * @param list<array{role: string, content: mixed}> $messages
      *
-     * @return list<array<string, mixed>>
+     * @return list<array{role: string, content: string}>
      */
     public function record(array $messages): array
     {
-        return array_map(function (MessageInterface $message): array {
-            $normalized = $this->serializer->normalize($message);
-            \assert(\is_array($normalized));
-
-            return $normalized;
-        }, $messages);
+        return array_map(static fn (array $message): array => [
+            'role' => $message['role'],
+            'content' => json_encode($message['content'], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR),
+        ], $messages);
     }
 
     /**
      * @param list<array<string, mixed>> $record
      *
-     * @return list<MessageInterface>
+     * @return list<array{role: string, content: mixed}> none for a record of another shape
      */
     public function messages(array $record): array
     {
-        return array_map(fn (array $message): MessageInterface => $this->serializer->denormalize($message, MessageInterface::class), $record);
+        $messages = [];
+        foreach ($record as $message) {
+            if (!\is_string($message['role'] ?? null) || !\is_string($message['content'] ?? null)) {
+                return [];
+            }
+            $messages[] = ['role' => $message['role'], 'content' => self::decode($message['content'])];
+        }
+
+        return $messages;
+    }
+
+    public static function wire(mixed $value): mixed
+    {
+        return self::decode(json_encode($value, \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR));
+    }
+
+    private static function decode(string $json): mixed
+    {
+        return self::arrays(json_decode($json, flags: \JSON_THROW_ON_ERROR));
+    }
+
+    private static function arrays(mixed $value): mixed
+    {
+        if ($value instanceof \stdClass) {
+            $value = (array) $value;
+            if ([] === $value) {
+                return new \stdClass();
+            }
+        }
+
+        return \is_array($value) ? array_map(self::arrays(...), $value) : $value;
     }
 }

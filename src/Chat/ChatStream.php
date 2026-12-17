@@ -2,6 +2,15 @@
 
 namespace Mibtech\FoundryBundle\Chat;
 
+use Anthropic\Beta\Messages\BetaRawContentBlockDeltaEvent;
+use Anthropic\Beta\Messages\BetaRawContentBlockStartEvent;
+use Anthropic\Beta\Messages\BetaServerToolUseBlock;
+use Anthropic\Beta\Messages\BetaTextDelta;
+use Anthropic\Beta\Messages\BetaThinkingDelta;
+use Anthropic\Beta\Messages\BetaToolUseBlock;
+use Anthropic\Beta\Messages\BetaWebFetchBlock;
+use Anthropic\Beta\Messages\BetaWebFetchToolResultBlock;
+use Anthropic\Beta\Messages\BetaWebSearchToolResultBlock;
 use Doctrine\ORM\EntityManagerInterface;
 use Mibtech\FoundryBundle\Chat\Dto\ClientToolOutput;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
@@ -9,26 +18,8 @@ use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageStatus;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationRepository;
 use Mibtech\FoundryBundle\Chat\Tool\Toolbox;
-use Mibtech\FoundryBundle\Chat\Tool\ToolResult as ChatToolResult;
+use Mibtech\FoundryBundle\Chat\Tool\ToolResult;
 use Psr\Log\LoggerInterface;
-use Symfony\AI\Agent\Execution\ExecutionInterface;
-use Symfony\AI\Agent\Execution\Update\Progress;
-use Symfony\AI\Agent\MessageStore\InMemoryMessageStore;
-use Symfony\AI\Platform\Exception\MaxOutputTokensException;
-use Symfony\AI\Platform\FinishReason\FinishReason;
-use Symfony\AI\Platform\FinishReason\FinishReasonCase;
-use Symfony\AI\Platform\Message\Message;
-use Symfony\AI\Platform\Message\MessageBag;
-use Symfony\AI\Platform\Message\MessageInterface;
-use Symfony\AI\Platform\Message\SystemMessage;
-use Symfony\AI\Platform\Message\ToolCallMessage;
-use Symfony\AI\Platform\Result\MultiPartResult;
-use Symfony\AI\Platform\Result\ResultInterface;
-use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
-use Symfony\AI\Platform\Result\Stream\Delta\ThinkingDelta;
-use Symfony\AI\Platform\Result\Stream\Delta\ToolCallStart;
-use Symfony\AI\Platform\Result\TextResult;
-use Symfony\AI\Platform\Result\ToolCall;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\ServerEvent;
@@ -38,13 +29,10 @@ final readonly class ChatStream
 {
     public const int MAX_CONTINUATIONS = 3;
 
-    /** The model's reasoning, as a readable summary: it thinks the same whatever the display. */
-    public const array THINKING = ['type' => 'adaptive', 'display' => 'summarized'];
-
     public const string GO_ON = 'Your last reply was cut off at the output limit. Go on from exactly where it stopped, without repeating it; if you were writing a tool call, write it again, smaller.';
 
     public function __construct(
-        private ChatAgentFactory $agents,
+        private Claude $claude,
         private Toolbox $toolbox,
         private StopSignal $stopSignal,
         private ChatSpend $spend,
@@ -74,7 +62,7 @@ final readonly class ChatStream
             $this->answer($turn, $stream, $outcome);
         } catch (\Throwable $failure) {
             $this->logger->error('Chat answer {answer} failed: {error}', ['answer' => $turn->answer->getId(), 'error' => $failure->getMessage(), 'exception' => $failure]);
-            $outcome->fail(AnswerFailure::codeOf($failure instanceof MaxOutputTokensException ? ($this->spend->exhausted() ?? $failure) : $failure));
+            $outcome->fail(AnswerFailure::codeOf($failure instanceof AnswerCut && 'max_tokens' === $failure->stopReason ? ($this->spend->exhausted() ?? $failure) : $failure));
         } finally {
             $this->close($turn, $stream, $outcome);
         }
@@ -111,7 +99,6 @@ final readonly class ChatStream
 
     private function attempt(ChatTurn $turn, UiMessageStream $stream, StopSignal $stop, AnswerOutcome $outcome): void
     {
-        $prior = $this->priorOf($turn);
         $toolbox = new ChatToolbox(
             $this->toolbox,
             $turn->conversation,
@@ -119,85 +106,90 @@ final readonly class ChatStream
             $this->requestStack,
             $turn->requestLocale,
             $turn->clientTools,
-            static function (ToolCall $call, ?ChatToolResult $result) use ($stream): void {
-                $approval = $result?->meta[ChatToolResult::PROPOSAL_META] ?? null;
+            static function (string $id, string $name, array $input, ?ToolResult $result) use ($stream): void {
+                $approval = $result?->meta[ToolResult::PROPOSAL_META] ?? null;
                 match (true) {
-                    null === $result => $stream->toolCall($call->getId(), $call->getName(), (object) $call->getArguments()),
-                    \is_array($approval) => $stream->approvalRequest($call->getId(), $approval),
-                    $result->isError => $stream->toolError($call->getId(), $result->text),
-                    default => $stream->toolOutput($call->getId(), $result->meta[ChatToolResult::READ_META] ?? null),
+                    null === $result => $stream->toolCall($id, $name, (object) $input),
+                    \is_array($approval) => $stream->approvalRequest($id, $approval),
+                    $result->isError => $stream->toolError($id, $result->text),
+                    default => $stream->toolOutput($id, $result->meta[ToolResult::READ_META] ?? null),
                 };
             },
-            static function (ToolCall $call, \stdClass $input) use ($stream): void {
-                $stream->toolCall($call->getId(), $call->getName(), $input);
+            static function (string $id, string $name, \stdClass $input) use ($stream): void {
+                $stream->toolCall($id, $name, $input);
             },
         );
-        $messages = $this->contextBuilder->build($turn->conversation, $turn->answer);
-        foreach ($prior as $message) {
-            $messages = $messages->with($message);
+        $context = $this->contextBuilder->build($turn->conversation, $turn->answer);
+        $turnMessages = $this->priorOf($turn);
+        $sinceCut = [\count($turnMessages), $stream->stepProgress()];
+        $stalled = false;
+        $continuations = 0;
+
+        while (true) {
+            $stream->startStep();
+            $message = $this->claude->stream([...$context, ...$turnMessages], $toolbox->definitions(), fn (object $event) => $this->forward($event, $stream, $stop));
+            /** @var list<array<string, mixed>> $content */
+            $content = TurnRecord::wire($message->content);
+
+            if ('max_tokens' === $message->stopReason) {
+                $advanced = $sinceCut !== [\count($turnMessages), $stream->stepProgress()];
+                if (($stalled && !$advanced) || self::MAX_CONTINUATIONS === $continuations++) {
+                    throw new AnswerCut('max_tokens', 'The answer was cut at the output limit.');
+                }
+                $stalled = !$advanced;
+
+                $partial = implode('', array_column(array_filter($content, static fn (array $block): bool => 'text' === $block['type']), 'text'));
+                if ('' !== trim($partial)) {
+                    $turnMessages[] = ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => $partial]]];
+                }
+                $turnMessages[] = ['role' => 'user', 'content' => self::GO_ON];
+                $sinceCut = [\count($turnMessages), $stream->stepProgress()];
+                $stream->continueStep();
+
+                continue;
+            }
+            if ('model_context_window_exceeded' === $message->stopReason) {
+                throw new AnswerCut($message->stopReason, 'The conversation exceeds the model\'s context window.');
+            }
+
+            $turnMessages[] = ['role' => 'assistant', 'content' => $content];
+            if ('pause_turn' === $message->stopReason) {
+                continue;
+            }
+            if ('tool_use' !== $message->stopReason) {
+                break;
+            }
+
+            $results = [];
+            foreach ($content as $block) {
+                if ('tool_use' !== $block['type']) {
+                    continue;
+                }
+                /** @var array<string, mixed> $input */
+                $input = json_decode((string) json_encode($block['input']), true) ?? [];
+                $text = $toolbox->execute($block['id'], $block['name'], $input);
+                if (null !== $text) {
+                    $results[] = ['type' => 'tool_result', 'tool_use_id' => $block['id'], 'content' => $text];
+                }
+            }
+            if ([] !== $results) {
+                $turnMessages[] = ['role' => 'user', 'content' => $results];
+            }
+            if ([] !== $toolbox->clientCalls()) {
+                $outcome->awaitClient($this->turnRecord->record($turnMessages), array_values($toolbox->clientCalls()));
+
+                return;
+            }
         }
-        $sentBefore = $messages->getMessages();
 
-        [$execution, $instructions] = $this->callContinuingCuts($toolbox, $messages, $stream, $stop);
-        $result = $execution->getResult();
-        $produced = self::producedSince($execution->getMessages()->getMessages(), [...$sentBefore, ...$instructions]);
-
-        $clientCalls = $toolbox->clientCalls();
-        if ([] !== $clientCalls) {
-            array_pop($produced);
-            $outcome->awaitClient(
-                $this->turnRecord->record([...$prior, ...self::withoutResultsOf($clientCalls, $produced)]),
-                array_map(static fn (ToolCall $call): string => $call->getName(), $clientCalls),
-            );
-
-            return;
-        }
-
-        $outcome->complete($this->turnRecord->record([...$prior, ...$produced]));
-        if (self::isRefusal($result)) {
+        $outcome->complete($this->turnRecord->record($turnMessages));
+        if ('refusal' === $message->stopReason) {
             $outcome->fail(AnswerFailure::REFUSED);
         }
     }
 
     /**
-     * @return array{ExecutionInterface, list<MessageInterface>} the execution, and the instructions to go on, which belong to no turn
-     */
-    private function callContinuingCuts(ChatToolbox $toolbox, MessageBag $messages, UiMessageStream $stream, StopSignal $stop): array
-    {
-        $progress = new InMemoryMessageStore();
-        $agent = $this->agents->chat($toolbox, $progress);
-        $instructions = [];
-        $givenBack = '';
-        $stalled = false;
-        for ($continuations = 0;; ++$continuations) {
-            $before = [\count($messages), $stream->stepProgress()];
-            try {
-                $execution = $agent->call($messages, ['stream' => true, 'thinking' => self::THINKING]);
-                $this->forward($execution, $stream, $stop);
-
-                return [$execution, $instructions];
-            } catch (MaxOutputTokensException $cut) {
-                $messages = $progress->load($messages->getId());
-                $advanced = $before !== [\count($messages), $stream->stepProgress()];
-                if (($stalled && !$advanced) || self::MAX_CONTINUATIONS === $continuations) {
-                    throw $cut;
-                }
-                $stalled = !$advanced;
-
-                $stepText = $stream->stepText();
-                $partial = str_starts_with($stepText, $givenBack) ? substr($stepText, \strlen($givenBack)) : $stepText;
-                $givenBack = $stepText;
-                if ('' !== trim($partial)) {
-                    $messages = $messages->with(Message::ofAssistant($partial));
-                }
-                $messages = $messages->with($instructions[] = Message::ofUser(self::GO_ON));
-                $stream->continueStep();
-            }
-        }
-    }
-
-    /**
-     * @return list<MessageInterface>
+     * @return list<array{role: string, content: mixed}>
      */
     private function priorOf(ChatTurn $turn): array
     {
@@ -205,51 +197,50 @@ final readonly class ChatStream
             return [];
         }
 
-        $calls = [];
-        foreach ($turn->answer->pendingToolCalls() as $pending) {
-            $calls[$pending['toolCallId']] = new ToolCall($pending['toolCallId'], $pending['toolName'], $pending['input']);
+        $prior = $this->turnRecord->messages($turn->answer->getTurnRecord() ?? []);
+        $results = array_map(static fn (ClientToolOutput $output): array => [
+            'type' => 'tool_result',
+            'tool_use_id' => (string) $output->toolCallId,
+            'content' => (string) json_encode($output->failed() ? ['error' => $output->errorText] : ['output' => $output->output], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE),
+        ], $turn->toolOutputs);
+
+        $last = array_key_last($prior);
+        if (null !== $last && 'user' === $prior[$last]['role'] && \is_array($prior[$last]['content'])) {
+            $prior[$last]['content'] = [...$prior[$last]['content'], ...$results];
+
+            return $prior;
         }
 
-        return [...$this->turnRecord->messages($turn->answer->getTurnRecord() ?? []), ...array_map(
-            static fn (ClientToolOutput $output): ToolCallMessage => Message::ofToolCall(
-                $calls[(string) $output->toolCallId],
-                (string) json_encode($output->failed() ? ['error' => $output->errorText] : ['output' => $output->output], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE),
-            ),
-            $turn->toolOutputs,
-        )];
+        return [...$prior, ['role' => 'user', 'content' => $results]];
     }
 
-    private function forward(ExecutionInterface $execution, UiMessageStream $stream, StopSignal $stop): void
+    private function forward(object $event, UiMessageStream $stream, StopSignal $stop): void
     {
-        $textInThisStep = false;
-        foreach ($execution as $update) {
-            $stream->alive();
-            if ($update instanceof Progress && Progress::STAGE_MODEL_REQUEST === $update->getStage()) {
-                $stream->startStep();
-                $textInThisStep = false;
+        $stream->alive();
+        if ($event instanceof BetaRawContentBlockDeltaEvent) {
+            match (true) {
+                $event->delta instanceof BetaThinkingDelta => $stream->reasoning($event->delta->thinking),
+                $event->delta instanceof BetaTextDelta => $stream->text($event->delta->text),
+                default => null,
+            };
+        }
+        if ($event instanceof BetaRawContentBlockStartEvent) {
+            $block = $event->contentBlock;
+            if ($block instanceof BetaToolUseBlock || $block instanceof BetaServerToolUseBlock) {
+                $stream->endOpenPart();
             }
-            if ($update instanceof Progress && Progress::STAGE_DELTA === $update->getStage()) {
-                $delta = $update->getPayload();
-                if ($delta instanceof ThinkingDelta) {
-                    $stream->reasoning($delta->getThinking());
-                }
-                if ($delta instanceof TextDelta) {
-                    $stream->text($delta->getText());
-                    $textInThisStep = true;
-                }
-                if ($delta instanceof ToolCallStart) {
-                    $stream->endOpenPart();
+            if ($block instanceof BetaWebSearchToolResultBlock && \is_array($block->content)) {
+                foreach ($block->content as $result) {
+                    $stream->source($result->url, $result->title);
                 }
             }
-
-            if ($stop->requested()) {
-                $execution->cancel();
-                throw new ChatStopped();
+            if ($block instanceof BetaWebFetchToolResultBlock && $block->content instanceof BetaWebFetchBlock) {
+                $stream->source($block->content->url, $block->content->content->title);
             }
         }
 
-        if (!$textInThisStep) {
-            $stream->text(self::textOf($execution->getResult()));
+        if ($stop->requested()) {
+            throw new ChatStopped();
         }
     }
 
@@ -285,45 +276,5 @@ final readonly class ChatStream
         $outcome->settle($answer, $usage);
 
         $stream->finish($outcome->ending());
-    }
-
-    /**
-     * @param list<MessageInterface> $messages
-     * @param list<MessageInterface> $sentBefore
-     *
-     * @return list<MessageInterface>
-     */
-    private static function producedSince(array $messages, array $sentBefore): array
-    {
-        return array_values(array_filter($messages, static fn (MessageInterface $message): bool => !$message instanceof SystemMessage && !\in_array($message, $sentBefore, true)));
-    }
-
-    /**
-     * @param list<ToolCall>         $calls
-     * @param list<MessageInterface> $messages
-     *
-     * @return list<MessageInterface>
-     */
-    private static function withoutResultsOf(array $calls, array $messages): array
-    {
-        $ids = array_map(static fn (ToolCall $call): string => $call->getId(), $calls);
-
-        return array_values(array_filter($messages, static fn (MessageInterface $message): bool => !$message instanceof ToolCallMessage || !\in_array($message->getToolCall()->getId(), $ids, true)));
-    }
-
-    private static function textOf(ResultInterface $result): string
-    {
-        return match (true) {
-            $result instanceof TextResult => (string) $result->getContent(),
-            $result instanceof MultiPartResult => $result->asText(),
-            default => '',
-        };
-    }
-
-    private static function isRefusal(ResultInterface $result): bool
-    {
-        $reason = $result->getMetadata()->get('finish_reason');
-
-        return $reason instanceof FinishReason && $reason->is(FinishReasonCase::CONTENT_FILTER);
     }
 }

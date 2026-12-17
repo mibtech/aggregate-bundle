@@ -5,16 +5,13 @@ namespace Mibtech\FoundryBundle\Chat;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageRole;
-use Symfony\AI\Platform\Message\Message;
-use Symfony\AI\Platform\Message\MessageBag;
-use Symfony\AI\Platform\Message\ToolCallMessage;
 
 final readonly class ContextTrimmer
 {
     private const int SUMMARY_MAX_TOKENS = 2048;
 
     public function __construct(
-        private ChatAgentFactory $agents,
+        private Claude $claude,
         private TurnRecord $turnRecord,
         private ChatSettings $settings,
     ) {
@@ -72,8 +69,8 @@ final readonly class ContextTrimmer
             }
         }
 
-        $summary = $this->agents->auxiliary()->call(new MessageBag(Message::forSystem($this->settings->summaryInstruction), Message::ofUser(implode("\n\n", $transcript))), ['max_tokens' => self::SUMMARY_MAX_TOKENS])->getContent();
-        if (!\is_string($summary) || '' === trim($summary)) {
+        $summary = $this->claude->complete($this->settings->model, $this->settings->summaryInstruction, implode("\n\n", $transcript), self::SUMMARY_MAX_TOKENS);
+        if ('' === trim($summary)) {
             throw new \UnexpectedValueException('The summary call returned no text.');
         }
 
@@ -116,8 +113,10 @@ final readonly class ContextTrimmer
     {
         $chars = 0;
         foreach ($this->turnRecord->messages($message->getTurnRecord() ?? []) as $replayed) {
-            if ($replayed instanceof ToolCallMessage) {
-                $chars += \strlen((string) $replayed->asText());
+            foreach (\is_array($replayed['content']) ? $replayed['content'] : [] as $block) {
+                if ('tool_result' === ($block['type'] ?? null)) {
+                    $chars += \strlen(\is_string($block['content'] ?? null) ? $block['content'] : (string) json_encode($block['content'] ?? null));
+                }
             }
         }
 

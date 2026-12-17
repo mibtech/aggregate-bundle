@@ -17,7 +17,8 @@ final class ConfigurationTest extends TestCase
         $chat = self::process([])['chat'];
         self::assertFalse($chat['enabled']);
         self::assertSame("is_granted('chat:use')", $chat['access_expression']);
-        self::assertSame('mibtech_foundry.chat.anthropic_platform', $chat['platform']);
+        self::assertArrayNotHasKey('platform', $chat);
+        self::assertSame(['claude-opus-5-5', null, 'medium', false, false], [$chat['model'], $chat['title_model'], $chat['effort'], $chat['web_search'], $chat['web_fetch']]);
         self::assertSame(['en' => 'English', 'fr' => 'French', 'ar' => 'Arabic'], $chat['languages']);
         self::assertSame([8000, 32000, 40000, 3, 180, 30], [$chat['max_message_chars'], $chat['max_output_tokens'], $chat['context_threshold'], $chat['verbatim_turns'], $chat['retention_days'], $chat['purge_days']]);
         self::assertSame(['per_person_month' => 5_000_000, 'per_month' => 5_000_000, 'cost_weights' => ['input' => 1.0, 'cache_write' => 1.25, 'cache_read' => 0.1, 'output' => 5.0]], $chat['budget']);
@@ -37,11 +38,11 @@ final class ConfigurationTest extends TestCase
         self::process(['chat' => ['enabled' => true, 'model' => 'a-model']]);
     }
 
-    public function testAnEnabledChatNeedsItsModel(): void
+    public function testTheEffortIsOneOfTheApisLevels(): void
     {
         $this->expectException(InvalidConfigurationException::class);
-        $this->expectExceptionMessage('mibtech_foundry.chat.model');
-        self::process(['chat' => ['user_class' => 'App\Entity\User']]);
+        $this->expectExceptionMessage('effort');
+        self::process(['chat' => ['effort' => 'extreme']]);
     }
 
     public function testTheReadingBoundIsAtLeastOne(): void

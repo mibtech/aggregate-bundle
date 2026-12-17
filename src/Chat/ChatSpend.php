@@ -2,18 +2,16 @@
 
 namespace Mibtech\FoundryBundle\Chat;
 
+use Anthropic\Beta\Messages\BetaMessage;
 use Mibtech\FoundryBundle\Chat\Entity\TokenSpend;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationMessageRepository;
 use Psr\Clock\ClockInterface;
-use Symfony\AI\Platform\Result\ResultInterface;
-use Symfony\AI\Platform\Result\StreamResult;
-use Symfony\AI\Platform\TokenUsage\TokenUsageInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
 final class ChatSpend implements ResetInterface
 {
-    /** @var list<TokenSpend|StreamResult> */
+    /** @var list<TokenSpend> */
     private array $calls = [];
 
     private int $spentThisMonth = 0;
@@ -62,22 +60,16 @@ final class ChatSpend implements ResetInterface
         return max(0, min($this->personRemaining(), $this->monthRemaining()));
     }
 
-    public function meter(ResultInterface $call): void
+    public function meter(BetaMessage $call): void
     {
-        $metered = $call instanceof StreamResult ? $call : $this->spendOf($call);
-        if (null !== $metered) {
-            $this->calls[] = $metered;
-        }
+        $this->calls[] = TokenSpend::of($call);
     }
 
     public function total(): TokenSpend
     {
         $total = new TokenSpend();
-        foreach ($this->calls as $call) {
-            $spend = $call instanceof StreamResult ? $this->spendOf($call) : $call;
-            if (null !== $spend) {
-                $total = $total->addCost($spend)->withContext($spend->context);
-            }
+        foreach ($this->calls as $spend) {
+            $total = $total->addCost($spend)->withContext($spend->context);
         }
 
         return $total;
@@ -98,12 +90,5 @@ final class ChatSpend implements ResetInterface
     private function monthRemaining(): int
     {
         return $this->settings->budgetPerMonth - $this->spentThisMonth - $this->settings->costWeights->costOf($this->total());
-    }
-
-    private function spendOf(ResultInterface $call): ?TokenSpend
-    {
-        $usage = $call->getMetadata()->get('token_usage');
-
-        return $usage instanceof TokenUsageInterface ? TokenSpend::of($usage, $this->settings->model) : null;
     }
 }

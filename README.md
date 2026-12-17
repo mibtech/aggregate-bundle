@@ -133,16 +133,18 @@ Pseudonyms are an HMAC of the value under a secret, read from `FOUNDRY_PSEUDONYM
 
 ## Chat
 
-Off by default. Enable it with the entity of the people who chat and the model that answers:
+Off by default. Enable it with the entity of the people who chat:
 
 ```yaml
 mibtech_foundry:
     chat:
         user_class: App\Entity\User
-        model: claude-sonnet-5-5
+        # model: claude-opus-5-5      # a Claude 4.6 or later model: the chat asks for summarized adaptive thinking
+        # title_model: ~              # the chat's model when null
+        # effort: medium              # low, medium, high, xhigh or max, sent as output_config.effort
+        # web_search: false           # see Web search and web fetch
+        # web_fetch: false
         # access_expression: "is_granted('chat:use')"
-        # platform: mibtech_foundry.chat.anthropic_platform   # an Anthropic platform with a Claude 4.6 or later model: the chat asks for summarized adaptive thinking
-        # title_model: ~                                      # the chat's model when null
         # system_prompt: ...
         # languages: { en: English, fr: French, ar: Arabic }  # the locales an answer may be written in
         # max_message_chars: 8000
@@ -167,13 +169,17 @@ mibtech_foundry:
 
 The bundle maps its entities (`Conversation`, `ConversationMessage`, `ConversationMessageEvent`), resolves their user relation to `user_class`, and declares the `write_proposal` table, which only DBAL writes; a proposal is erased with its conversation. It ships no migrations: generate them in your project with `bin/console doctrine:migrations:diff`. PostgreSQL only.
 
-The chat runs on Symfony AI `1.0.0-BETA1`. A project at the default `minimum-stability: stable` allows it by requiring the same versions itself:
+The chat calls Claude through Anthropic's PHP SDK (`anthropic-ai/sdk`), with the key in `ANTHROPIC_API_KEY`, read when the first answer is written. The SDK sends its requests through the PSR-18 client it finds: Symfony's HTTP client, which the bundle requires, unless the project has another. Composer may ask whether to allow the `php-http/discovery` plugin; the bundle does not need it.
 
-```bash
-composer require symfony/ai-platform:1.0.0-BETA1 symfony/ai-agent:1.0.0-BETA1 symfony/ai-anthropic-platform:1.0.0-BETA1
-```
+#### Upgrading from Symfony AI
 
-The default platform is Anthropic's, with the key in `ANTHROPIC_API_KEY`, read when the first answer is written.
+- Remove `platform` from `mibtech_foundry.chat`, and the `symfony/ai-*` packages if nothing else in the project requires them.
+- `model` now defaults to `claude-opus-5-5`; `effort` defaults to `medium`, the level Claude Opus 5.5 takes when none is sent.
+- An answer's `turn_record` is now kept in the Messages API's own shape. An answer kept before the upgrade is sent back to the model as its text, without its tool calls and results; no migration is needed.
+
+#### Web search and web fetch
+
+Both are off by default: the model holds the person's data, and a page it reads could get it to send that data out. On, the request adds Anthropic's server tools `web_search_20260209` or `web_fetch_20260209`, which run on Anthropic's side. Each page a search finds streams as a `source-url` part (`sourceId`, `url`, `title`), as the AI SDK's own Anthropic provider sends them; a page web fetch read streams as a `source-url` part too.
 
 | Service | Default | Replace it to |
 |---|---|---|
@@ -230,11 +236,11 @@ Each route is the access expression's and the owner's only: another person's con
 
 An answer streams as server-sent events in the Vercel AI SDK UI message stream, version 1 (`x-vercel-ai-ui-message-stream: v1`), and ends with `data: [DONE]`. Each event has an id, so a client that lost the connection follows again from where it stopped. A refusal is a problem document with a translated `detail` and a `reason`: `chat.message_in_progress` (409), `chat.not_regenerable` (409), `chat.no_pending_tool_call` (409), `chat.tool_outputs_mismatch` (422), and `chat.personal_budget_exhausted` or `chat.budget_exhausted` (429) once a monthly budget is spent.
 
-The stream uses the standard chunks only, and a message's `parts` are the AI SDK `UIMessage` parts these chunks build: `step-start`, `text`, `reasoning` and `dynamic-tool`. A message read later is in the same shape.
+The stream uses the standard chunks only, and a message's `parts` are the AI SDK `UIMessage` parts these chunks build: `step-start`, `text`, `reasoning`, `dynamic-tool` and `source-url`. A message read later is in the same shape.
 
 Each tool call of an answer streams as `tool-input-start` and `tool-input-available` (`dynamic: true`, with `toolName` and `input`), then `tool-output-available` or `tool-output-error` (`errorText`, in the answer's language). A read's `output` is the API call it made, `{"resource": "contacts", "url": "/contacts/12"}`, for a client to open in its own screens; any other tool's `output` is null, so the rows the model read are not sent to the client. A client names each step from its `toolName`. A call still open when its answer ends gets a `tool-output-error` before the answer finishes, and is stored so.
 
-The model's reasoning streams as a `reasoning` part (`reasoning-start`, `reasoning-delta`, `reasoning-end`), kept in the answer. The chat asks for it as a summary (`thinking: {type: adaptive, display: summarized}`), so the model must take adaptive thinking (Claude 4.6 and later). Claude Opus 5.5 and Sonnet 5.5 think whatever is asked, so the summary costs nothing more; on a 4.6 model, the request turns thinking on and adds output tokens.
+The model's reasoning streams as a `reasoning` part (`reasoning-start`, `reasoning-delta`, `reasoning-end`), kept in the answer. The chat asks for it as a summary (`thinking: {type: adaptive, display: summarized}`), so the model must take adaptive thinking (Claude 4.6 and later). Claude Opus 5.5 and Sonnet 5.5 think whatever is asked, so the summary costs nothing more; on a 4.6 model, the request turns thinking on and adds output tokens. Thinking blocks go back to the model unchanged, with their signatures. A trimming changes the history they were signed for, so the chat sends `prefix_mismatch_behavior: drop_block` (beta `thinking-binding-controls-2026-08-01`): the API then drops the blocks a trimming invalidated instead of refusing the request.
 
 A proposal streams as the `propose` call followed by `tool-approval-request`, whose `approvalId` names the proposal and whose `approvalDescriptor` is the change as previewed:
 
@@ -291,7 +297,7 @@ services:
 
 The worker takes each answer once, runs the turn as its owner (`ChatIdentityInterface::actAsChat()`), and reads in the language of the person's request, carried in the message since a worker has no request. A redelivered answer that already started is skipped. Each answer beats while it runs; the `chat` schedule (`scheduler_chat`) declares an answer whose worker stopped beating lost every minute, and erases conversations past `retention_days` and `purge_days` once a day. Several workers can run side by side.
 
-The model is called through `MeteredPlatform`, which refuses a call once a budget is spent and caps its output to what is left. An answer cut at `max_output_tokens` goes on from where it stopped, up to three times. After an answer, the worker titles the conversation and, above `context_threshold`, clears old tool results or summarises its start.
+The model is called through `Claude`, which refuses a call once a budget is spent and caps its output to what is left. The SDK does not retry: the chat retries a call once, after a rate limit that asks to wait 10 seconds or less or an overload, and only while nothing of the answer has streamed. An answer cut at `max_output_tokens` goes on from where it stopped, up to three times. After an answer, the worker titles the conversation and, above `context_threshold`, clears old tool results or summarises its start.
 
 ## License
 

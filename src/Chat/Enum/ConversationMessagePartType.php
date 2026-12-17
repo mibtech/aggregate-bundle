@@ -8,4 +8,5 @@ enum ConversationMessagePartType: string
     case DynamicTool = 'dynamic-tool';
     case StepStart = 'step-start';
     case Reasoning = 'reasoning';
+    case SourceUrl = 'source-url';
 }

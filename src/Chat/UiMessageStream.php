@@ -121,6 +121,13 @@ final class UiMessageStream
         }
     }
 
+    public function source(string $url, ?string $title): void
+    {
+        $sources = \count(array_filter($this->parts, static fn (array $part): bool => ConversationMessagePartType::SourceUrl->value === $part['type']));
+        $this->kept = true;
+        $this->part(['type' => 'source-url', 'sourceId' => 's'.$sources, 'url' => $url, ...(null === $title ? [] : ['title' => $title])]);
+    }
+
     public function toolCall(string $toolCallId, string $toolName, object $input): void
     {
         $this->endOpenPart();
@@ -279,6 +286,7 @@ final class UiMessageStream
             'reasoning-delta' => $this->keepDelta(ConversationMessagePartType::Reasoning, $part['delta']),
             'text-end' => $this->keepEnd(ConversationMessagePartType::Text),
             'reasoning-end' => $this->keepEnd(ConversationMessagePartType::Reasoning),
+            'source-url' => $this->parts[] = ['type' => ConversationMessagePartType::SourceUrl->value, ...array_intersect_key($part, ['sourceId' => true, 'url' => true, 'title' => true])],
             'tool-input-available' => $this->parts[] = ['type' => ConversationMessagePartType::DynamicTool->value, 'toolCallId' => $part['toolCallId'], 'toolName' => $part['toolName'], 'state' => ConversationMessage::TOOL_AWAITING, 'input' => $part['input']],
             'tool-output-available', 'tool-output-error' => $this->settle($part['toolCallId'], $part['output'] ?? null, $part['errorText'] ?? null),
             'tool-approval-request' => $this->settle($part['toolCallId'], approval: ['id' => $part['approvalId'], 'descriptor' => $part['approvalDescriptor']]),
