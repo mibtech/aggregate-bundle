@@ -35,6 +35,12 @@ final class MibtechFoundryBundle extends AbstractBundle
                     ->children()
                         ->stringNode('user_class')->info('The entity of the people who chat.')->defaultNull()->end()
                         ->stringNode('access_expression')->info('Who may use the chat.')->defaultValue("is_granted('chat:use')")->cannotBeEmpty()->end()
+                        ->arrayNode('tools')
+                            ->addDefaultsIfNotSet()
+                            ->children()
+                                ->integerNode('reading_bound')->info('The most records or groups one tool result serves; above it, the result is cut and says so.')->defaultValue(1000)->min(1)->end()
+                            ->end()
+                        ->end()
                     ->end()
                     ->validate()
                         ->ifTrue(static fn (array $chat): bool => $chat['enabled'] && null === $chat['user_class'])
@@ -84,7 +90,9 @@ final class MibtechFoundryBundle extends AbstractBundle
 
         if ($config['chat']['enabled']) {
             $configurator->import('../config/chat.php');
-            $configurator->parameters()->set('mibtech_foundry.chat.access_expression', $config['chat']['access_expression']);
+            $configurator->parameters()
+                ->set('mibtech_foundry.chat.access_expression', $config['chat']['access_expression'])
+                ->set('mibtech_foundry.chat.tools.reading_bound', $config['chat']['tools']['reading_bound']);
         }
     }
 

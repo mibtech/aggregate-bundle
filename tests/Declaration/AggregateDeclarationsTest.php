@@ -20,10 +20,13 @@ use Mibtech\FoundryBundle\Aggregate\Extension\RowPreservingFilterInterface;
 use Mibtech\FoundryBundle\Aggregate\GroupKind;
 use Mibtech\FoundryBundle\Aggregate\Metadata\AggregateOperationDecorator;
 use Mibtech\FoundryBundle\Aggregate\ServedFields;
+use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldPolicy;
+use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldResolver;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Order;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Region;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Tag;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Visit;
 use Mibtech\FoundryBundle\Tests\Fixtures\Extension\PersonalDataPolicy;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Container\ContainerInterface;
@@ -71,6 +74,17 @@ final class AggregateDeclarationsTest extends KernelTestCase
         self::assertSame(['status' => GroupKind::Scalar, 'orderedAt' => GroupKind::Date, 'customer' => GroupKind::Relation, 'customer.region' => GroupKind::Relation], $declaration->groupBy);
         self::assertSame(['customer' => Customer::class, 'customer.region' => Region::class], $declaration->relationTargets);
         self::assertSame(['amount' => ['type' => 'decimal', 'scale' => 2]], $declaration->measures);
+    }
+
+    public function testASensitiveFieldIsNeitherADerivedNorADeclaredKey(): void
+    {
+        $declarations = self::declarations(new SensitiveFieldPolicy(new SensitiveFieldResolver()));
+
+        $derived = $declarations->resolve(Visit::class, self::collection(Visit::class), new Aggregatable(measures: ['cost']));
+        self::assertSame(['status', 'visitedAt'], $derived->groupByFields(), 'nor a relation to a record that carries one, unless declared');
+
+        $this->expectExceptionMessage('cannot group by "reason"');
+        $declarations->resolve(Visit::class, self::collection(Visit::class), new Aggregatable(['reason']));
     }
 
     public function testAPolicyRefusesATargetThroughAPathButNotAsADirectKey(): void

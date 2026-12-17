@@ -34,14 +34,14 @@ class Contact
 
     public function __construct(
         #[ORM\Column]
-        #[Groups(['contact:read'])]
+        #[Groups(['contact:read', 'contact:ref'])]
         public string $name,
         #[ORM\Column(nullable: true)]
-        #[Groups(['contact:read'])]
+        #[Groups(['contact:read', 'contact:ref'])]
         #[Sensitive(Treatment::Pseudonymize)]
         public ?string $email = null,
         #[ORM\Column(nullable: true)]
-        #[Groups(['contact:read'])]
+        #[Groups(['contact:read', 'contact:ref'])]
         #[SerializedName('mobile')]
         #[Sensitive(Treatment::Hidden)]
         public ?string $phone = null,

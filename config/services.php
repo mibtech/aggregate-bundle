@@ -17,6 +17,7 @@ use Mibtech\FoundryBundle\Filter\QueryParameterDecorator;
 use Mibtech\FoundryBundle\Filter\SelfIriFilter;
 use Mibtech\FoundryBundle\Sensitivity\DirectCaller;
 use Mibtech\FoundryBundle\Sensitivity\PseudonymService;
+use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldPolicy;
 use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldResolver;
 use Mibtech\FoundryBundle\Sensitivity\SensitivityApplier;
 use Mibtech\FoundryBundle\Sensitivity\Serializer\CallerContextBuilder;
@@ -94,6 +95,10 @@ return static function (ContainerConfigurator $container): void {
         ->args([param('mibtech_foundry.pseudonym_key')]);
 
     $services->set(SensitiveFieldResolver::class);
+
+    $services->set(SensitiveFieldPolicy::class)
+        ->args([service(SensitiveFieldResolver::class)])
+        ->tag(FieldPolicyInterface::TAG);
 
     $services->set(SensitivityApplier::class)
         ->args([service(PseudonymService::class)]);
