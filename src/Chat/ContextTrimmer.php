@@ -32,7 +32,15 @@ final readonly class ContextTrimmer
             return;
         }
 
-        $conversation->summarize($this->summaryOf($conversation, $trimmable), (int) end($trimmable)->getId());
+        $through = (int) end($trimmable)->getId();
+        try {
+            $conversation->summarize($this->summaryOf($conversation, $trimmable), $through);
+        } catch (\Throwable $failure) {
+            // Without a summary the next request still drops the trimmed results, which hold most of the context.
+            $conversation->clearToolResultsUpTo($through);
+
+            throw $failure;
+        }
     }
 
     /**

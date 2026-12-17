@@ -121,6 +121,7 @@ final readonly class ChatStream
                 $stream->toolCall($id, $name, $input);
             },
         );
+        $system = $this->contextBuilder->system($turn->conversation);
         $context = $this->contextBuilder->build($turn->conversation, $turn->answer);
         $turnMessages = $this->priorOf($turn);
         $sinceCut = [\count($turnMessages), $stream->stepProgress()];
@@ -130,7 +131,7 @@ final readonly class ChatStream
 
         while (true) {
             $stream->startStep();
-            $message = $this->claude->stream([...$context, ...$turnMessages], $toolbox->definitions(), fn (object $event) => $this->forward($event, $stream, $stop));
+            $message = $this->claude->stream($system, [...$context, ...$turnMessages], $toolbox->definitions(), fn (object $event) => $this->forward($event, $stream, $stop));
             /** @var list<array<string, mixed>> $content */
             $content = TurnRecord::wire($message->content);
 

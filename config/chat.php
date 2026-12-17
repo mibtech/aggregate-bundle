@@ -68,6 +68,7 @@ use Mibtech\FoundryBundle\Chat\Write\WriteProposalStore;
 use Mibtech\FoundryBundle\Chat\Write\WriteRouteResolver;
 use Mibtech\FoundryBundle\Sensitivity\DirectCaller;
 use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldResolver;
+use Mibtech\FoundryBundle\Sensitivity\SensitivityApplier;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 
@@ -213,7 +214,7 @@ return static function (ContainerConfigurator $container): void {
         ->args([service('mibtech_foundry.chat.anthropic_client'), service(ChatSpend::class), service(ChatSettings::class)]);
 
     $services->set(ContextBuilder::class)
-        ->args([service(TurnRecord::class), service(ChatSettings::class), service('clock')]);
+        ->args([service(TurnRecord::class), service(ChatSettings::class), service('clock'), service('api_platform.iri_converter'), service('property_accessor'), service(SensitiveFieldResolver::class), service(SensitivityApplier::class)]);
 
     $services->set(ContextTrimmer::class)
         ->args([service(Claude::class), service(TurnRecord::class), service(ChatSettings::class)]);

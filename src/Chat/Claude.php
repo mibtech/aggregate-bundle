@@ -33,7 +33,7 @@ final readonly class Claude
      * @throws ChatBudgetExhausted
      * @throws AnswerCut
      */
-    public function stream(array $messages, array $tools, \Closure $onEvent): BetaMessage
+    public function stream(string $system, array $messages, array $tools, \Closure $onEvent): BetaMessage
     {
         $this->spend->assertAvailable();
         $stream = $this->client->beta->messages->createStream(
@@ -42,7 +42,7 @@ final readonly class Claude
             model: $this->settings->model,
             cacheControl: ['type' => 'ephemeral'],
             outputConfig: ['effort' => $this->settings->effort],
-            system: $this->settings->systemPrompt,
+            system: $system,
             thinking: [...self::THINKING, 'block_binding' => ['prefix_mismatch_behavior' => 'drop_block']],
             tools: [...$tools, ...$this->serverTools()], // @phpstan-ignore argument.type (in the API's own shape, which the SDK maps by the API's names)
             betas: [self::THINKING_BINDING_BETA],

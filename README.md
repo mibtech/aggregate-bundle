@@ -172,6 +172,10 @@ The bundle maps its entities (`Conversation`, `ConversationMessage`, `Conversati
 
 The chat calls Claude through Anthropic's PHP SDK (`anthropic-ai/sdk`), with the key in `ANTHROPIC_API_KEY`, read when the first answer is written. The SDK sends its requests through the PSR-18 client it finds: Symfony's HTTP client, which the bundle requires, unless the project has another. Composer may ask whether to allow the `php-http/discovery` plugin; the bundle does not need it.
 
+The model is told who is asking: after `system_prompt`, the instructions name the person's record by its IRI and, when the user class has a readable `displayName`, by that name, treated as the chat's tools serve it: pseudonymised under `#[Sensitive(Treatment::Pseudonymize)]`, left out under `Hidden`. "Me", "my" and "mine" in a question then mean that record. The user class must be an API resource. The person comes after the configured prompt, so every conversation starts with the same text.
+
+After an answer whose context is above `context_threshold`, the turns before the latest `verbatim_turns` questions are trimmed: their tool results are cleared when that frees enough, else they are summarized by the chat's model. When the summary call fails, their tool results are cleared instead, and the failure is logged as a warning. The context measured includes the latest answer's own turn, which a trimming keeps: when the instructions, the tools and the kept turns alone are above the threshold, each answer is trimmed again.
+
 #### Upgrading from Symfony AI
 
 - Remove `platform` from `mibtech_foundry.chat`, and the `symfony/ai-*` packages if nothing else in the project requires them.
