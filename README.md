@@ -230,6 +230,14 @@ Each route is the access expression's and the owner's only: another person's con
 
 An answer streams as server-sent events in the Vercel AI SDK UI message stream, version 1 (`x-vercel-ai-ui-message-stream: v1`), and ends with `data: [DONE]`. Each event has an id, so a client that lost the connection follows again from where it stopped. A refusal is a problem document with a translated `detail` and a `reason`: `chat.message_in_progress` (409), `chat.not_regenerable` (409), `chat.no_pending_tool_call` (409), `chat.tool_outputs_mismatch` (422), and `chat.personal_budget_exhausted` or `chat.budget_exhausted` (429) once a monthly budget is spent.
 
+Each step of an answer streams as a `data-tool-activity` part, kept in the answer: once when it starts (`state: running`) and again under the same `id` when it ends (`done` or `failed`), with its `tool`, its `resource`, its `label` in the answer's language, and the read's `url` when it read data. A step that never ended is kept as `failed`.
+
+```json
+{"type": "data-tool-activity", "id": "toolu_01", "data": {"tool": "get_item", "resource": "contacts", "label": "Opening a record", "state": "done", "url": "/contacts/12"}}
+```
+
+The model's reasoning streams as a `reasoning` part (`reasoning-start`, `reasoning-delta`, `reasoning-end`), kept in the answer. The chat asks for it as a summary (`thinking: {type: adaptive, display: summarized}`), so the model must take adaptive thinking (Claude 4.6 and later). Claude Opus 5.5 and Sonnet 5.5 think whatever is asked, so the summary costs nothing more; on a 4.6 model, the request turns thinking on and adds output tokens.
+
 A proposal streams as a `data-proposal` part, kept in the answer:
 
 ```json

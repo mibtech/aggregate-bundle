@@ -25,6 +25,7 @@ use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Result\MultiPartResult;
 use Symfony\AI\Platform\Result\ResultInterface;
 use Symfony\AI\Platform\Result\Stream\Delta\TextDelta;
+use Symfony\AI\Platform\Result\Stream\Delta\ThinkingDelta;
 use Symfony\AI\Platform\Result\Stream\Delta\ToolCallStart;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\AI\Platform\Result\ToolCall;
@@ -36,6 +37,9 @@ use Symfony\Contracts\Translation\TranslatorInterface;
 final readonly class ChatStream
 {
     public const int MAX_CONTINUATIONS = 3;
+
+    /** The model's reasoning, as a readable summary: it thinks the same whatever the display. */
+    public const array THINKING = ['type' => 'adaptive', 'display' => 'summarized'];
 
     public const string GO_ON = 'Your last reply was cut off at the output limit. Go on from exactly where it stopped, without repeating it; if you were writing a tool call, write it again, smaller.';
 
@@ -166,7 +170,7 @@ final readonly class ChatStream
         for ($continuations = 0;; ++$continuations) {
             $before = [\count($messages), \strlen($stream->stepText())];
             try {
-                $execution = $agent->call($messages, ['stream' => true]);
+                $execution = $agent->call($messages, ['stream' => true, 'thinking' => self::THINKING]);
                 $this->forward($execution, $stream, $stop);
 
                 return [$execution, $instructions];
@@ -224,12 +228,15 @@ final readonly class ChatStream
             }
             if ($update instanceof Progress && Progress::STAGE_DELTA === $update->getStage()) {
                 $delta = $update->getPayload();
+                if ($delta instanceof ThinkingDelta) {
+                    $stream->reasoning($delta->getThinking());
+                }
                 if ($delta instanceof TextDelta) {
                     $stream->text($delta->getText());
                     $textInThisStep = true;
                 }
                 if ($delta instanceof ToolCallStart) {
-                    $stream->endText();
+                    $stream->endOpenPart();
                 }
             }
 

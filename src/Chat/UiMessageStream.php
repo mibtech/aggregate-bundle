@@ -17,6 +17,10 @@ final class UiMessageStream
 
     private ?string $openTextId = null;
 
+    private int $reasoningParts = 0;
+
+    private ?string $openReasoningId = null;
+
     private bool $stepOpen = false;
 
     private bool $kept = false;
@@ -70,7 +74,7 @@ final class UiMessageStream
 
     public function finishStep(): void
     {
-        $this->endText();
+        $this->endOpenPart();
         if ($this->stepOpen) {
             $this->part(['type' => 'finish-step']);
             $this->stepOpen = false;
@@ -83,6 +87,7 @@ final class UiMessageStream
             return;
         }
         if (null === $this->openTextId) {
+            $this->endOpenPart();
             $this->openTextId = 't'.$this->textParts++;
             $this->part(['type' => 'text-start', 'id' => $this->openTextId]);
         }
@@ -91,29 +96,48 @@ final class UiMessageStream
         $this->part(['type' => 'text-delta', 'id' => $this->openTextId, 'delta' => $delta]);
     }
 
-    public function endText(): void
+    public function reasoning(string $delta): void
+    {
+        if ('' === $delta) {
+            return;
+        }
+        if (null === $this->openReasoningId) {
+            $this->endOpenPart();
+            $this->openReasoningId = 'r'.$this->reasoningParts++;
+            $this->part(['type' => 'reasoning-start', 'id' => $this->openReasoningId]);
+        }
+
+        $this->part(['type' => 'reasoning-delta', 'id' => $this->openReasoningId, 'delta' => $delta]);
+    }
+
+    /** Ends the text or the reasoning being written. */
+    public function endOpenPart(): void
     {
         if (null !== $this->openTextId) {
             $this->part(['type' => 'text-end', 'id' => $this->openTextId]);
             $this->openTextId = null;
         }
+        if (null !== $this->openReasoningId) {
+            $this->part(['type' => 'reasoning-end', 'id' => $this->openReasoningId]);
+            $this->openReasoningId = null;
+        }
     }
 
+    /** A step streams once when it starts and again when it ends, under the same id, so a client replaces it. */
     public function toolActivity(string $toolCallId, string $tool, ?string $resource, string $label, ToolStep $step, ?ToolRead $read = null): void
     {
-        $this->endText();
+        $this->endOpenPart();
         $this->part([
-            'type' => 'data-tool-activity',
+            'type' => ConversationMessagePartType::ToolActivity->value,
             'id' => $toolCallId,
             'data' => ['tool' => $tool, 'resource' => $read->resource ?? $resource, 'label' => $label, 'state' => $step->value] + (null === $read ? [] : ['url' => $read->url]),
-            'transient' => true,
         ]);
     }
 
     /** @param array<string, mixed> $card a `data-proposal` part, which stays in the answer */
     public function proposal(array $card): void
     {
-        $this->endText();
+        $this->endOpenPart();
         $this->kept = true;
         $this->part($card);
     }
@@ -126,7 +150,7 @@ final class UiMessageStream
 
     public function clientToolCall(string $toolCallId, string $toolName, object $input): void
     {
-        $this->endText();
+        $this->endOpenPart();
         $this->part(['type' => 'tool-input-start', 'toolCallId' => $toolCallId, 'toolName' => $toolName, 'dynamic' => true]);
         $this->part(['type' => 'tool-input-available', 'toolCallId' => $toolCallId, 'toolName' => $toolName, 'input' => $input, 'dynamic' => true]);
     }
@@ -185,7 +209,9 @@ final class UiMessageStream
             if (ConversationMessagePartType::StepStart->value === $part['type']) {
                 break;
             }
-            $text = ($part['text'] ?? '').$text;
+            if (ConversationMessagePartType::Text->value === $part['type']) {
+                $text = $part['text'].$text;
+            }
         }
 
         return $text;
@@ -239,8 +265,10 @@ final class UiMessageStream
         match ($part['type']) {
             'start-step' => $this->parts[] = ['type' => ConversationMessagePartType::StepStart->value],
             'text-start' => $this->parts[] = ['type' => ConversationMessagePartType::Text->value, 'text' => ''],
-            'text-delta' => $this->keepText($part['delta']),
-            'data-tool-activity' => $this->keepRead((array) $part['data']),
+            'text-delta' => $this->keepDelta(ConversationMessagePartType::Text, $part['delta']),
+            'reasoning-start' => $this->parts[] = ['type' => ConversationMessagePartType::Reasoning->value, 'text' => ''],
+            'reasoning-delta' => $this->keepDelta(ConversationMessagePartType::Reasoning, $part['delta']),
+            ConversationMessagePartType::ToolActivity->value => $this->keepActivity($part['id'], (array) $part['data']),
             ConversationMessagePartType::Proposal->value => $this->parts[] = ChatProposals::stored($part),
             'tool-input-available' => $this->parts[] = ['type' => ConversationMessagePartType::DynamicTool->value, 'toolCallId' => $part['toolCallId'], 'toolName' => $part['toolName'], 'state' => ConversationMessage::TOOL_AWAITING, 'input' => $part['input']],
             'tool-output-available', 'tool-output-error' => $this->settle($part['toolCallId'], $part['output'] ?? null, $part['errorText'] ?? null),
@@ -248,10 +276,10 @@ final class UiMessageStream
         };
     }
 
-    private function keepText(string $delta): void
+    private function keepDelta(ConversationMessagePartType $type, string $delta): void
     {
-        if (ConversationMessagePartType::Text->value !== (end($this->parts)['type'] ?? null)) {
-            $this->parts[] = ['type' => ConversationMessagePartType::Text->value, 'text' => ''];
+        if ($type->value !== (end($this->parts)['type'] ?? null)) {
+            $this->parts[] = ['type' => $type->value, 'text' => ''];
         }
         $this->parts[\count($this->parts) - 1]['text'] .= $delta;
     }
@@ -259,11 +287,21 @@ final class UiMessageStream
     /**
      * @param array<string, mixed> $activity
      */
-    private function keepRead(array $activity): void
+    private function keepActivity(string $toolCallId, array $activity): void
     {
         if (isset($activity['url']) && !\in_array($activity['url'], array_column($this->reads, 'url'), true)) {
             $this->reads[] = ['tool' => $activity['tool'], 'resource' => $activity['resource'], 'url' => $activity['url']];
         }
+
+        $step = ['type' => ConversationMessagePartType::ToolActivity->value, 'id' => $toolCallId, 'data' => $activity];
+        foreach ($this->parts as $i => $part) {
+            if (ConversationMessagePartType::ToolActivity->value === $part['type'] && $toolCallId === $part['id']) {
+                $this->parts[$i] = $step;
+
+                return;
+            }
+        }
+        $this->parts[] = $step;
     }
 
     private function settle(string $toolCallId, mixed $output, ?string $errorText): void

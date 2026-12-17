@@ -74,7 +74,7 @@ final class ChatToolbox implements ToolboxInterface
 
         ($this->onToolStep)($toolCall, ToolStep::Running, null);
         $result = $this->call($toolCall);
-        ($this->onToolStep)($toolCall, ToolStep::Done, $result);
+        ($this->onToolStep)($toolCall, $result->isError ? ToolStep::Failed : ToolStep::Done, $result);
 
         return new ToolResult($toolCall, $result->text);
     }

@@ -22,6 +22,7 @@ use Mibtech\FoundryBundle\Chat\State\RegenerateProcessor;
 use Mibtech\FoundryBundle\Chat\State\SelectMessageProcessor;
 use Mibtech\FoundryBundle\Chat\State\SendMessageProcessor;
 use Mibtech\FoundryBundle\Chat\State\StopMessageProcessor;
+use Mibtech\FoundryBundle\Chat\ToolStep;
 use Mibtech\FoundryBundle\Chat\Write\ChatProposals;
 use Mibtech\FoundryBundle\Chat\Write\WriteOperation;
 use Symfony\Component\Serializer\Attribute\Groups;
@@ -172,19 +173,24 @@ class ConversationMessage
         'items' => [
             'type' => 'object',
             'properties' => [
-                'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value, ConversationMessagePartType::Proposal->value]],
-                'text' => ['type' => 'string'],
+                'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::Reasoning->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value, ConversationMessagePartType::ToolActivity->value, ConversationMessagePartType::Proposal->value]],
+                'text' => ['type' => 'string', 'description' => 'A text, or a reasoning: a summary of what the model thought.'],
                 'toolCallId' => ['type' => 'string'],
                 'toolName' => ['type' => 'string'],
                 'state' => ['type' => 'string', 'enum' => [self::TOOL_AWAITING, self::TOOL_DONE, self::TOOL_FAILED]],
                 'input' => ['type' => 'object'],
                 'output' => new \ArrayObject(),
                 'errorText' => ['type' => 'string'],
-                'id' => ['type' => 'string', 'description' => 'A data-proposal: its proposal reference.'],
+                'id' => ['type' => 'string', 'description' => 'A data-proposal: its proposal reference. A data-tool-activity: its tool call.'],
                 'data' => [
                     'type' => 'object',
-                    'description' => 'A data-proposal: the change as previewed, and what became of it, read now.',
+                    'description' => 'A data-proposal: the change as previewed, and what became of it, read now. A data-tool-activity: a step of the answer, with its tool, its resource, its label in the answer\'s language, its state, and the read\'s url when it read data.',
                     'properties' => [
+                        'tool' => ['type' => 'string'],
+                        'resource' => ['type' => ['string', 'null']],
+                        'label' => ['type' => 'string'],
+                        'state' => ['type' => 'string', 'enum' => [ToolStep::Done->value, ToolStep::Failed->value]],
+                        'url' => ['type' => 'string'],
                         'proposal' => ['type' => 'string'],
                         'operation' => ['type' => 'string'],
                         'kind' => ['type' => 'string', 'enum' => [WriteOperation::CREATE, WriteOperation::UPDATE, WriteOperation::DELETE, WriteOperation::ACTION]],
@@ -339,7 +345,7 @@ class ConversationMessage
 
     public function getText(): string
     {
-        return implode('', array_column($this->parts, 'text'));
+        return implode('', array_column(array_filter($this->parts, static fn (array $part): bool => ConversationMessagePartType::Text->value === $part['type']), 'text'));
     }
 
     /** @return list<array<string, mixed>>|null */
@@ -571,6 +577,9 @@ class ConversationMessage
      */
     private static function storedPart(array $part): array
     {
+        if (ConversationMessagePartType::ToolActivity->value === $part['type'] && ToolStep::Running->value === $part['data']['state']) {
+            $part['data']['state'] = ToolStep::Failed->value;
+        }
         if (ConversationMessagePartType::DynamicTool->value !== $part['type']) {
             return $part;
         }

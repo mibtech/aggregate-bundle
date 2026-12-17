@@ -61,14 +61,62 @@ final class ChatTurnTest extends ChatServerTestCase
         self::assertStringNotContainsString('+212600000000', $raw);
         $activity = array_values(array_filter($parts, static fn (array $part): bool => 'data-tool-activity' === $part['type']));
         self::assertSame(['running', 'done'], array_column(array_column($activity, 'data'), 'state'));
+        self::assertSame(['call_read', 'call_read'], array_column($activity, 'id'), 'the step ends under the id it started with');
         self::assertSame('Opening a record', $activity[0]['data']['label']);
         self::assertSame('/contacts/'.$this->lina->id, $activity[1]['data']['url']);
+        self::assertArrayNotHasKey('transient', $activity[0], 'a step stays in the answer');
 
         $answerId = (int) basename($parts[0]['messageMetadata']['message']);
         $stored = (string) self::em()->getConnection()->fetchOne('SELECT turn_record::text || parts::text FROM conversation_message WHERE id = ?', [$answerId]);
         self::assertStringContainsString($pseudonym, $stored);
         self::assertStringNotContainsString('lina@example.com', $stored);
-        self::assertSame([['tool' => 'get_item', 'resource' => 'contacts', 'url' => '/contacts/'.$this->lina->id]], $this->read('/conversation_messages/'.$answerId)['reads']);
+        $answer = $this->read('/conversation_messages/'.$answerId);
+        self::assertSame([['tool' => 'get_item', 'resource' => 'contacts', 'url' => '/contacts/'.$this->lina->id]], $answer['reads']);
+        self::assertSame(
+            ['type' => 'data-tool-activity', 'id' => 'call_read', 'data' => ['tool' => 'get_item', 'resource' => 'contacts', 'label' => 'Opening a record', 'state' => 'done', 'url' => '/contacts/'.$this->lina->id]],
+            $answer['parts'][1],
+        );
+    }
+
+    public function testAFailedStepAndAStepThatReadsNothingAreKeptInTheAnswer(): void
+    {
+        $failed = SseReader::parts($this->reader($this->send('filter lina@example.com', 'fr'))->read())[0]['messageMetadata']['message'];
+        $listed = SseReader::parts($this->reader($this->send('steps'))->read())[0]['messageMetadata']['message'];
+
+        self::assertSame(
+            [['tool' => 'query_collection', 'resource' => 'contacts', 'label' => 'Lecture des enregistrements', 'state' => 'failed']],
+            self::steps($this->read($failed)['parts']),
+            'the label is in the answer\'s language',
+        );
+        self::assertSame([], $this->read($failed)['reads']);
+        self::assertSame([['tool' => 'list_resources', 'resource' => null, 'label' => 'Looking at what you can read', 'state' => 'done']], self::steps($this->read($listed)['parts']));
+    }
+
+    public function testRejoiningAnAnswerReplaysItsSteps(): void
+    {
+        $reader = $this->reader($this->send('steps'));
+        $seen = $reader->read(self::afterDeltas(1));
+        $conversation = SseReader::parts($seen)[0]['messageMetadata']['conversation'];
+
+        $rejoined = SseReader::parts($this->reader($this->request('GET', $conversation.'/stream', self::ANA))->read());
+        $reader->read();
+
+        $activity = array_values(array_filter($rejoined, static fn (array $part): bool => 'data-tool-activity' === $part['type']));
+        self::assertSame(['running', 'done'], array_column(array_column($activity, 'data'), 'state'));
+        self::assertSame(['call_list', 'call_list'], array_column($activity, 'id'));
+        self::assertSame([], array_filter(array_column($activity, 'transient')), 'a client keeps the replayed steps in the answer');
+    }
+
+    public function testTheModelsReasoningStreamsAndIsKeptWithTheAnswer(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('think'))->read()));
+
+        self::assertSame(['start', 'start-step', 'reasoning-start', 'reasoning-delta', 'reasoning-delta', 'reasoning-end', 'text-start', 'text-delta', 'text-end', 'finish-step', 'message-metadata', 'finish'], array_column($parts, 'type'), 'the chat asks for the reasoning as a summary');
+        self::assertSame('Done.', self::text($parts));
+        self::assertSame(
+            [['type' => 'step-start'], ['type' => 'reasoning', 'text' => 'Looking at it.'], ['type' => 'text', 'text' => 'Done.']],
+            $this->read($parts[0]['messageMetadata']['message'])['parts'],
+        );
     }
 
     public function testAProposalStreamsAsACardThatOnlyThePersonApplies(): void
@@ -238,6 +286,16 @@ final class ChatTurnTest extends ChatServerTestCase
     private static function visible(array $parts): array
     {
         return array_values(array_filter($parts, static fn (array $part): bool => 'data-status' !== $part['type']));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $parts
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function steps(array $parts): array
+    {
+        return array_column(array_values(array_filter($parts, static fn (array $part): bool => 'data-tool-activity' === $part['type'])), 'data');
     }
 
     /** @param list<array<string, mixed>> $parts */
