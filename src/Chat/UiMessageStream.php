@@ -101,6 +101,7 @@ final class UiMessageStream
         if (null === $this->openReasoningId) {
             $this->endOpenPart();
             $this->openReasoningId = 'r'.$this->reasoningParts++;
+            $this->kept = true;
             $this->part(['type' => 'reasoning-start', 'id' => $this->openReasoningId]);
         }
 
@@ -123,6 +124,7 @@ final class UiMessageStream
     public function toolCall(string $toolCallId, string $toolName, object $input): void
     {
         $this->endOpenPart();
+        $this->kept = true;
         $this->part(['type' => 'tool-input-start', 'toolCallId' => $toolCallId, 'toolName' => $toolName, 'dynamic' => true]);
         $this->part(['type' => 'tool-input-available', 'toolCallId' => $toolCallId, 'toolName' => $toolName, 'input' => $input, 'dynamic' => true]);
     }
@@ -153,9 +155,12 @@ final class UiMessageStream
             : ['type' => 'tool-output-available', 'toolCallId' => $output->toolCallId, 'output' => $output->output, 'dynamic' => true]);
     }
 
-    public function closeClientCalls(string $notRun): void
+    /** Ends each call still open, so a client following the stream shows what is stored. */
+    public function endOpenCalls(string $errorText): void
     {
-        $this->parts = ConversationMessage::withPendingCallsNotRun($this->parts, $notRun);
+        foreach (array_filter($this->parts, ConversationMessage::isPendingToolCall(...)) as $part) {
+            $this->toolError((string) $part['toolCallId'], $errorText);
+        }
     }
 
     /**
@@ -191,6 +196,20 @@ final class UiMessageStream
     public function alive(): void
     {
         ($this->send)(new ServerEvent('', comment: 'alive'));
+    }
+
+    /** What the current step has written, its reasoning included, so a cut that only reasoned still counts as progress. */
+    public function stepProgress(): int
+    {
+        $written = 0;
+        foreach (array_reverse($this->parts) as $part) {
+            if (ConversationMessagePartType::StepStart->value === $part['type']) {
+                break;
+            }
+            $written += \strlen($part['text'] ?? '');
+        }
+
+        return $written;
     }
 
     public function stepText(): string

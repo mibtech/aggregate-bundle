@@ -170,7 +170,7 @@ final readonly class ChatStream
         $givenBack = '';
         $stalled = false;
         for ($continuations = 0;; ++$continuations) {
-            $before = [\count($messages), \strlen($stream->stepText())];
+            $before = [\count($messages), $stream->stepProgress()];
             try {
                 $execution = $agent->call($messages, ['stream' => true, 'thinking' => self::THINKING]);
                 $this->forward($execution, $stream, $stop);
@@ -178,7 +178,7 @@ final readonly class ChatStream
                 return [$execution, $instructions];
             } catch (MaxOutputTokensException $cut) {
                 $messages = $progress->load($messages->getId());
-                $advanced = $before !== [\count($messages), \strlen($stream->stepText())];
+                $advanced = $before !== [\count($messages), $stream->stepProgress()];
                 if (($stalled && !$advanced) || self::MAX_CONTINUATIONS === $continuations) {
                     throw $cut;
                 }
@@ -259,10 +259,10 @@ final readonly class ChatStream
             ? [$turn->conversation, $turn->answer]
             : [$this->em->find(Conversation::class, $turn->conversation->getId()) ?? $turn->conversation, $this->em->find(ConversationMessage::class, $turn->answer->getId()) ?? $turn->answer];
         $usage = $this->spend->total();
-        $stream->finishStep();
         if (ConversationMessageStatus::AwaitingClient !== $outcome->status()) {
-            $stream->closeClientCalls($this->translator->trans('client_tool_not_run', [], 'chat', $turn->locale));
+            $stream->endOpenCalls($this->translator->trans('tool_not_finished', [], 'chat', $turn->locale));
         }
+        $stream->finishStep();
         if (ConversationMessageStatus::Failed === $outcome->status()) {
             $stream->error($this->translator->trans(AnswerFailure::messageKey((string) $outcome->errorCode()), [], 'chat', $turn->locale));
         }

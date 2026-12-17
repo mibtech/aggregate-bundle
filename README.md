@@ -139,9 +139,9 @@ Off by default. Enable it with the entity of the people who chat and the model t
 mibtech_foundry:
     chat:
         user_class: App\Entity\User
-        model: claude-sonnet-4-6
+        model: claude-sonnet-5-5
         # access_expression: "is_granted('chat:use')"
-        # platform: mibtech_foundry.chat.anthropic_platform   # any Symfony AI platform service
+        # platform: mibtech_foundry.chat.anthropic_platform   # an Anthropic platform with a Claude 4.6 or later model: the chat asks for summarized adaptive thinking
         # title_model: ~                                      # the chat's model when null
         # system_prompt: ...
         # languages: { en: English, fr: French, ar: Arabic }  # the locales an answer may be written in
@@ -232,7 +232,7 @@ An answer streams as server-sent events in the Vercel AI SDK UI message stream, 
 
 The stream uses the standard chunks only, and a message's `parts` are the AI SDK `UIMessage` parts these chunks build: `step-start`, `text`, `reasoning` and `dynamic-tool`. A message read later is in the same shape.
 
-Each tool call of an answer streams as `tool-input-start` and `tool-input-available` (`dynamic: true`, with `toolName` and `input`), then `tool-output-available` or `tool-output-error` (`errorText`, in the answer's language). A read's `output` is the API call it made, `{"resource": "contacts", "url": "/contacts/12"}`, for a client to open in its own screens; any other tool's `output` is null, so the rows the model read are not sent to the client. A client names each step from its `toolName`. A call still running when its answer ends is kept as `output-error`.
+Each tool call of an answer streams as `tool-input-start` and `tool-input-available` (`dynamic: true`, with `toolName` and `input`), then `tool-output-available` or `tool-output-error` (`errorText`, in the answer's language). A read's `output` is the API call it made, `{"resource": "contacts", "url": "/contacts/12"}`, for a client to open in its own screens; any other tool's `output` is null, so the rows the model read are not sent to the client. A client names each step from its `toolName`. A call still open when its answer ends gets a `tool-output-error` before the answer finishes, and is stored so.
 
 The model's reasoning streams as a `reasoning` part (`reasoning-start`, `reasoning-delta`, `reasoning-end`), kept in the answer. The chat asks for it as a summary (`thinking: {type: adaptive, display: summarized}`), so the model must take adaptive thinking (Claude 4.6 and later). Claude Opus 5.5 and Sonnet 5.5 think whatever is asked, so the summary costs nothing more; on a 4.6 model, the request turns thinking on and adds output tokens.
 

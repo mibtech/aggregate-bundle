@@ -9,6 +9,7 @@ context_exceeded: 'Cette conversation est trop longue pour continuer. Commencez-
 no_pending_tool_call: 'Aucune réponse de cette conversation n''attend de résultats d''outils.'
 tool_outputs_mismatch: 'Envoyez exactement un résultat pour chaque appel d''outil que la réponse attend.'
 client_tool_not_run: 'Non exécuté : la personne est passée à autre chose.'
+tool_not_finished: 'Non terminé : la réponse s’est arrêtée avant.'
 not_regenerable: 'Seule une de vos questions peut recevoir une nouvelle réponse.'
 proposal.unknown_proposal: 'Ce message ne contient pas cette proposition de modification.'
 proposal.answer_in_progress: 'La réponse est encore en cours de rédaction. Appliquez une fois qu’elle est terminée.'

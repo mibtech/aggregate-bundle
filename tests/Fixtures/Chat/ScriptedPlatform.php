@@ -4,6 +4,7 @@ namespace Mibtech\FoundryBundle\Tests\Fixtures\Chat;
 
 use Mibtech\FoundryBundle\Chat\ChatStream;
 use Symfony\AI\Platform\Exception\MaxOutputTokensException;
+use Symfony\AI\Platform\Exception\RateLimitExceededException;
 use Symfony\AI\Platform\Message\MessageBag;
 use Symfony\AI\Platform\Message\ToolCallMessage;
 use Symfony\AI\Platform\Message\UserMessage;
@@ -31,6 +32,8 @@ final class ScriptedPlatform implements PlatformInterface
     public const string TITLE_MODEL = 'test-title';
 
     public const string TITLE = 'Scripted title';
+
+    private static int $busyCalls = 0;
 
     public function invoke(string|Model $model, array|string|object $input, array $options = []): DeferredResult
     {
@@ -65,6 +68,12 @@ final class ScriptedPlatform implements PlatformInterface
             'filter' => new ToolCallResult([new ToolCall('call_filter', 'query_collection', ['resource' => 'contacts', 'params' => ['email' => $argument]])]),
             'propose' => new ToolCallResult([new ToolCall('call_propose', 'propose', ['resource' => 'tickets', 'operation' => 'create', 'payload' => ['title' => $argument]])]),
             'steps' => new ToolCallResult([new ToolCall('call_list', 'list_resources', [])]),
+            'busy' => 0 === self::$busyCalls++
+                ? self::stream([new ThinkingDelta('Waiting.')], cut: new RateLimitExceededException(0))
+                : self::stream([new ThinkingDelta('Waiting.'), 'Ready.']),
+            'thinkcut' => self::goOns($messages) < 2
+                ? self::stream([new ThinkingDelta('Still thinking. ')], cut: new MaxOutputTokensException('Cut at the output limit.'))
+                : self::stream(['Done.']),
             'think' => ChatStream::THINKING === ($options['thinking'] ?? null)
                 ? self::stream([new ThinkingDelta('Looking '), new ThinkingDelta('at it.'), new TextDelta('Done.')])
                 : new TextResult('No reasoning was asked for.'),
@@ -75,6 +84,11 @@ final class ScriptedPlatform implements PlatformInterface
                 : self::stream(['The start'], cut: new MaxOutputTokensException('Cut at the output limit.')),
             default => new TextResult('Unknown scenario.'),
         };
+    }
+
+    private static function goOns(MessageBag $messages): int
+    {
+        return \count(array_filter($messages->getMessages(), static fn ($message): bool => $message instanceof UserMessage && ChatStream::GO_ON === $message->asText()));
     }
 
     /**

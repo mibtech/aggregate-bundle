@@ -118,6 +118,23 @@ final class ChatTurnTest extends ChatServerTestCase
         );
     }
 
+    public function testAnAnswerThatAlreadyStreamedReasoningIsNotRetried(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('busy'))->read()));
+
+        self::assertSame(['status' => 'failed', 'errorCode' => 'chat.provider_failed'], array_intersect_key(end($parts)['messageMetadata'], ['status' => 0, 'errorCode' => 0]));
+        $stored = $this->read($parts[0]['messageMetadata']['message'])['parts'];
+        self::assertCount(1, array_keys(array_column($stored, 'type'), 'reasoning'), 'a retry would stream the reasoning twice');
+    }
+
+    public function testACutAfterReasoningOnlyStillCountsAsProgress(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('thinkcut'))->read()));
+
+        self::assertSame('Done.', self::text($parts));
+        self::assertSame(['status' => 'complete'], end($parts)['messageMetadata']);
+    }
+
     public function testAProposalStreamsAsACardThatOnlyThePersonApplies(): void
     {
         $parts = self::visible(SseReader::parts($this->reader($this->send('propose Printer jam'))->read()));

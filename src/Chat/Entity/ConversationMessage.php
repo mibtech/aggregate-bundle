@@ -611,7 +611,7 @@ class ConversationMessage
     /**
      * @param array<string, mixed> $part
      */
-    private static function isPendingToolCall(array $part): bool
+    public static function isPendingToolCall(array $part): bool
     {
         return ConversationMessagePartType::DynamicTool->value === $part['type'] && self::TOOL_AWAITING === $part['state'];
     }
