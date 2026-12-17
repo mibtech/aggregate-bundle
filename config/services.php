@@ -16,6 +16,7 @@ use Mibtech\FoundryBundle\Filter\PseudonymExactFilter;
 use Mibtech\FoundryBundle\Filter\QueryParameterDecorator;
 use Mibtech\FoundryBundle\Filter\SearchParameterProvider;
 use Mibtech\FoundryBundle\Filter\SelfIriFilter;
+use Mibtech\FoundryBundle\Security\FieldReadAccess;
 use Mibtech\FoundryBundle\Sensitivity\DirectCaller;
 use Mibtech\FoundryBundle\Sensitivity\PseudonymService;
 use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldPolicy;
@@ -31,6 +32,9 @@ use function Symfony\Component\DependencyInjection\Loader\Configurator\tagged_it
 
 return static function (ContainerConfigurator $container): void {
     $services = $container->services();
+
+    $services->set(FieldReadAccess::class)
+        ->args([service('doctrine'), service('api_platform.metadata.property.metadata_factory'), service('api_platform.metadata.property.name_collection_factory'), service('api_platform.security.resource_access_checker')->nullOnInvalid()]);
 
     $services->set(ServedFields::class)
         ->args([service('serializer.mapping.class_metadata_factory')]);
@@ -60,22 +64,21 @@ return static function (ContainerConfigurator $container): void {
             service('api_platform.pagination'),
             service('api_platform.metadata.resource.metadata_collection_factory'),
             service('api_platform.iri_converter'),
-            service('api_platform.metadata.property.metadata_factory'),
-            service('api_platform.security.resource_access_checker')->nullOnInvalid(),
+            service(FieldReadAccess::class),
         ])
         ->tag('api_platform.state_provider');
 
     // Runs before API Platform's parameter factory (1000), which needs `property` set to join a dotted path.
     $services->set(QueryParameterDecorator::class)
         ->decorate('api_platform.metadata.resource.metadata_collection_factory', priority: 1001)
-        ->args([service('.inner'), service('doctrine')]);
+        ->args([service('.inner'), service('doctrine'), service(FieldReadAccess::class)]);
 
     $services->set(IriTreeParameterProvider::class)
         ->args([service('api_platform.state_provider.parameter.iri_converter'), service('validator')])
         ->tag('api_platform.parameter_provider', ['key' => IriTreeParameterProvider::class]);
 
     $services->set(SearchParameterProvider::class)
-        ->args([service('api_platform.metadata.property.metadata_factory'), service('api_platform.security.resource_access_checker')->nullOnInvalid()])
+        ->args([service(FieldReadAccess::class)])
         ->tag('api_platform.parameter_provider', ['key' => SearchParameterProvider::class]);
 
     $services->set(SelfIriFilter::class)

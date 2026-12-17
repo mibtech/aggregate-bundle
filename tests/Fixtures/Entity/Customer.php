@@ -23,7 +23,7 @@ use Symfony\Component\Serializer\Attribute\SerializedName;
     normalizationContext: ['groups' => ['customer:read']],
     parameters: [
         'createdAt' => new QueryParameter(filter: new ComparisonFilter(new ExactFilter())),
-        'q' => new SearchParameter(['name', 'segment']),
+        'q' => new SearchParameter(['name', 'segment', 'address.city']),
         'segmentQ' => new SearchParameter(['segment']),
     ],
 )]
@@ -60,6 +60,7 @@ class Customer
         public ?\DateTimeImmutable $createdAt = null,
     ) {
         $this->orders = new ArrayCollection();
+        $this->address = new Address();
     }
 
     #[ORM\Column(nullable: true)]
@@ -71,6 +72,13 @@ class Customer
     #[Groups(['customer:read'])]
     #[SerializedName('level')]
     public ?string $tier = null;
+
+    #[ORM\ManyToOne]
+    #[ApiProperty(security: "is_granted('ROLE_ADMIN')")]
+    public ?Region $territory = null;
+
+    #[ORM\Embedded]
+    public Address $address;
 
     #[ORM\OneToOne(mappedBy: 'customer')]
     #[Groups(['customer:read'])]

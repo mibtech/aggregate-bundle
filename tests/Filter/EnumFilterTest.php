@@ -11,6 +11,7 @@ use ApiPlatform\Metadata\Resource\ResourceMetadataCollection;
 use Doctrine\ORM\EntityManagerInterface;
 use Mibtech\FoundryBundle\Filter\EnumFilter;
 use Mibtech\FoundryBundle\Filter\QueryParameterDecorator;
+use Mibtech\FoundryBundle\Security\FieldReadAccess;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Article;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\ArticleStatus;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -26,7 +27,7 @@ final class EnumFilterTest extends KernelTestCase
         $inner = self::createStub(ResourceMetadataCollectionFactoryInterface::class);
         $inner->method('create')->willReturn(new ResourceMetadataCollection(Article::class, [new ApiResource(operations: ['list' => $operation])]));
 
-        $parameter = new QueryParameterDecorator($inner, self::getContainer()->get('doctrine'))->create(Article::class)->getOperation('list')->getParameters()?->get('status');
+        $parameter = new QueryParameterDecorator($inner, self::getContainer()->get('doctrine'), self::getContainer()->get(FieldReadAccess::class))->create(Article::class)->getOperation('list')->getParameters()?->get('status');
 
         self::assertEquals(Type::enum(ArticleStatus::class), $parameter?->getNativeType());
     }

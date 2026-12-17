@@ -10,6 +10,7 @@ use ApiPlatform\Metadata\Resource\ResourceMetadataCollection;
 use Doctrine\Persistence\ManagerRegistry;
 use Mibtech\FoundryBundle\Filter\IriTreeFilter;
 use Mibtech\FoundryBundle\Filter\QueryParameterDecorator;
+use Mibtech\FoundryBundle\Security\FieldReadAccess;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Item;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -48,6 +49,9 @@ final class IriTreeFilterDeclarationTest extends KernelTestCase
         $doctrine = self::getContainer()->get('doctrine');
         \assert($doctrine instanceof ManagerRegistry);
 
-        new QueryParameterDecorator($inner, $doctrine)->create($class);
+        $readAccess = self::getContainer()->get(FieldReadAccess::class);
+        \assert($readAccess instanceof FieldReadAccess);
+
+        new QueryParameterDecorator($inner, $doctrine, $readAccess)->create($class);
     }
 }

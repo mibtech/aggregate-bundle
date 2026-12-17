@@ -7,9 +7,7 @@ use ApiPlatform\Doctrine\Orm\Extension\QueryResultCollectionExtensionInterface;
 use ApiPlatform\Doctrine\Orm\Util\QueryNameGenerator;
 use ApiPlatform\Metadata\IriConverterInterface;
 use ApiPlatform\Metadata\Operation;
-use ApiPlatform\Metadata\Property\Factory\PropertyMetadataFactoryInterface;
 use ApiPlatform\Metadata\Resource\Factory\ResourceMetadataCollectionFactoryInterface;
-use ApiPlatform\Metadata\ResourceAccessCheckerInterface;
 use ApiPlatform\State\Pagination\Pagination;
 use ApiPlatform\State\ProviderInterface;
 use Doctrine\ORM\AbstractQuery;
@@ -29,7 +27,7 @@ use Mibtech\FoundryBundle\Aggregate\AggregateValueType;
 use Mibtech\FoundryBundle\Aggregate\DecimalRounding;
 use Mibtech\FoundryBundle\Aggregate\GroupKind;
 use Mibtech\FoundryBundle\Aggregate\Metadata\AggregateOperationDecorator;
-use Symfony\Component\ExpressionLanguage\SyntaxError;
+use Mibtech\FoundryBundle\Security\FieldReadAccess;
 
 /** @implements ProviderInterface<AggregatePage> */
 final readonly class AggregateProvider implements ProviderInterface
@@ -48,8 +46,7 @@ final readonly class AggregateProvider implements ProviderInterface
         private Pagination $pagination,
         private ResourceMetadataCollectionFactoryInterface $resourceMetadata,
         private IriConverterInterface $iriConverter,
-        private PropertyMetadataFactoryInterface $propertyMetadata,
-        private ?ResourceAccessCheckerInterface $access = null,
+        private FieldReadAccess $readAccess,
     ) {
     }
 
@@ -107,39 +104,7 @@ final readonly class AggregateProvider implements ProviderInterface
      */
     private function deniedFields(string $entity, array $paths): array
     {
-        if (null === $this->access) {
-            return [];
-        }
-
-        return array_values(array_filter($paths, function (string $path) use ($entity): bool {
-            $class = $entity;
-            foreach (explode('.', $path) as $field) {
-                if (!$this->mayRead($class, $field)) {
-                    return true;
-                }
-                $metadata = $this->manager($class)->getClassMetadata($class);
-                if ($metadata->hasAssociation($field)) {
-                    $class = $metadata->getAssociationTargetClass($field);
-                }
-            }
-
-            return false;
-        }));
-    }
-
-    /** @param class-string $class */
-    private function mayRead(string $class, string $field): bool
-    {
-        $security = $this->propertyMetadata->create($class, $field)->getSecurity();
-        if (null === $security || null === $this->access) {
-            return true;
-        }
-        try {
-            return $this->access->isGranted($class, (string) $security, ['property' => $field, 'object' => null]);
-        } catch (\RuntimeException|SyntaxError) {
-            // An expression that needs the record (`object`) cannot be decided over a group of rows.
-            return false;
-        }
+        return array_values(array_filter($paths, fn (string $path): bool => !$this->readAccess->mayRead($entity, $path)));
     }
 
     /**
