@@ -19,7 +19,7 @@ final readonly class FieldReadAccess
     }
 
     /**
-     * A path such as `customer.country` is readable when each relation on it and the final field are.
+     * A path such as `customer.address.city` is readable when each relation or embeddable on it and the final field are.
      *
      * @param class-string $class
      */
@@ -28,19 +28,72 @@ final readonly class FieldReadAccess
         if (null === $this->access) {
             return true;
         }
-        foreach (explode('.', $path) as $field) {
-            if (!$this->mayReadField($class, $field)) {
+        $manager = $this->manager($class);
+        $fields = explode('.', $path);
+        $last = array_pop($fields);
+        foreach ($fields as $field) {
+            $next = $this->mayReadField($class, $field) ? $this->next($manager, $class, $field) : null;
+            if (null === $next) {
                 return false;
             }
-            $manager = $this->doctrine->getManagerForClass($class);
-            \assert($manager instanceof EntityManagerInterface);
-            $metadata = $manager->getClassMetadata($class);
-            if ($metadata->hasAssociation($field)) {
-                $class = $metadata->getAssociationTargetClass($field);
-            }
+            $class = $next;
         }
 
-        return true;
+        return $this->mayReadField($class, $last);
+    }
+
+    /**
+     * Fails when the metadata is built, rather than on each request, for a path that does not lead to a mapped field.
+     *
+     * @param class-string $class
+     */
+    public function checkPath(string $class, string $path): void
+    {
+        $manager = $this->manager($class);
+        $fields = explode('.', $path);
+        $last = array_pop($fields);
+        foreach ($fields as $field) {
+            $class = $this->next($manager, $class, $field) ?? throw new \LogicException(\sprintf('"%s" on %s: "%s" is not a Doctrine relation or embeddable.', $path, $class, $field));
+        }
+        $metadata = $manager?->getClassMetadata($class);
+        if (null === $metadata || (!$metadata->hasField($last) && !$metadata->hasAssociation($last))) {
+            throw new \LogicException(\sprintf('"%s" on %s: "%s" is not a Doctrine field.', $path, $class, $last));
+        }
+    }
+
+    /**
+     * The registry knows an entity's manager, not an embeddable's: the walk keeps the manager of the class it starts from.
+     *
+     * @param class-string $class
+     */
+    private function manager(string $class): ?EntityManagerInterface
+    {
+        $manager = $this->doctrine->getManagerForClass($class);
+
+        return $manager instanceof EntityManagerInterface ? $manager : null;
+    }
+
+    /**
+     * The class a relation or an embeddable leads to; a class Doctrine does not manage has neither.
+     *
+     * @param class-string $class
+     *
+     * @return class-string|null
+     */
+    private function next(?EntityManagerInterface $manager, string $class, string $field): ?string
+    {
+        if (null === $manager) {
+            return null;
+        }
+        $metadata = $manager->getClassMetadata($class);
+        if ($metadata->hasAssociation($field)) {
+            return $metadata->getAssociationTargetClass($field);
+        }
+
+        /** @var class-string|null $embeddable */
+        $embeddable = ($metadata->embeddedClasses[$field] ?? null)?->class;
+
+        return $embeddable;
     }
 
     /** @param class-string $class */

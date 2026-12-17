@@ -2,6 +2,7 @@
 
 namespace Mibtech\FoundryBundle\Tests\Api;
 
+use Mibtech\FoundryBundle\Security\FieldReadAccess;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Customer;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Order;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Region;
@@ -40,6 +41,30 @@ final class SearchParameterTest extends FoundryApiTestCase
         self::assertSame(['Acme'], $this->names('/customers?segmentQ=gold', 'admin'));
     }
 
+    public function testLeavesOutAFieldInsideAnEmbeddableWhoseRuleDeniesTheUser(): void
+    {
+        $customer = new Customer('Plain');
+        $customer->address->city = 'Fez';
+        self::persist($customer);
+
+        self::assertSame([], $this->names('/customers?q=fez', 'user'));
+        self::assertResponseIsSuccessful();
+        self::assertSame(['Plain'], $this->names('/customers?q=fez', 'admin'));
+    }
+
+    public function testSearchesTheEntityOfAResourceReadThroughStateOptions(): void
+    {
+        $names = static function (string $user): array {
+            $names = array_column(self::client($user)->request('GET', '/customer_views?q=gold', ['headers' => ['Accept' => 'application/json']])->toArray(), 'name');
+            sort($names);
+
+            return $names;
+        };
+
+        self::assertSame(['Gold Corp'], $names('user'));
+        self::assertSame(['Acme', 'Gold Corp'], $names('admin'));
+    }
+
     public function testSearchesARelatedFieldWithNoReadRule(): void
     {
         $this->persistOrders();
@@ -76,6 +101,22 @@ final class SearchParameterTest extends FoundryApiTestCase
         self::assertSame([], $this->statuses('/orders?q=north', 'user'));
         self::assertResponseIsSuccessful();
         self::assertSame(['by territory'], $this->statuses('/orders?q=north', 'admin'));
+    }
+
+    public function testRefusesAPathThatIsNotMapped(): void
+    {
+        $readAccess = self::getContainer()->get(FieldReadAccess::class);
+        \assert($readAccess instanceof FieldReadAccess);
+        $readAccess->checkPath(Order::class, 'customer.address.city');
+
+        foreach (['customer.nme', 'status.name'] as $path) {
+            try {
+                $readAccess->checkPath(Order::class, $path);
+                self::fail($path.' is accepted');
+            } catch (\LogicException $e) {
+                self::assertStringContainsString($path, $e->getMessage());
+            }
+        }
     }
 
     private function persistOrders(): void

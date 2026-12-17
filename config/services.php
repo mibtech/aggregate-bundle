@@ -71,7 +71,7 @@ return static function (ContainerConfigurator $container): void {
     // Runs before API Platform's parameter factory (1000), which needs `property` set to join a dotted path.
     $services->set(QueryParameterDecorator::class)
         ->decorate('api_platform.metadata.resource.metadata_collection_factory', priority: 1001)
-        ->args([service('.inner'), service('doctrine')]);
+        ->args([service('.inner'), service('doctrine'), service(FieldReadAccess::class)]);
 
     $services->set(IriTreeParameterProvider::class)
         ->args([service('api_platform.state_provider.parameter.iri_converter'), service('validator')])
