@@ -6,6 +6,9 @@ use ApiPlatform\Test\ApiTestCase;
 use ApiPlatform\Test\Client;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 abstract class FoundryApiTestCase extends ApiTestCase
 {
@@ -49,5 +52,20 @@ abstract class FoundryApiTestCase extends ApiTestCase
     protected static function get(string $uri, string $user = 'user'): array
     {
         return self::client($user)->request('GET', $uri)->toArray();
+    }
+
+    /** @param array<string, mixed> $input */
+    protected static function console(array $input): string
+    {
+        $kernel = self::$kernel;
+        \assert(null !== $kernel);
+        $application = new Application($kernel);
+        $application->setAutoExit(false);
+        $output = new BufferedOutput();
+        $status = $application->run(new ArrayInput($input), $output);
+        $text = $output->fetch();
+        self::assertSame(0, $status, $text);
+
+        return $text;
     }
 }

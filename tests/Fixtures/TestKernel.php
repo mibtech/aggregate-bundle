@@ -6,7 +6,9 @@ use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Symfony\Bundle\ApiPlatformBundle;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Mibtech\FoundryBundle\MibtechFoundryBundle;
+use Mibtech\FoundryBundle\Tests\Fixtures\Chat\ScriptedPlatform;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\User;
+use Mibtech\FoundryBundle\Tests\Fixtures\Security\HeaderAuthenticator;
 use Mibtech\FoundryBundle\Tests\Fixtures\Worker\ChatTurn;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
@@ -44,6 +46,8 @@ final class TestKernel extends Kernel
             'property_info' => ['enabled' => true],
             'translator' => ['fallbacks' => ['en']],
             'default_locale' => 'en',
+            'enabled_locales' => ['en', 'fr', 'ar'],
+            'set_locale_from_accept_language' => true,
             'messenger' => [
                 'transports' => ['chat' => 'doctrine://default?queue_name=chat'],
                 'routing' => [ChatTurn::class => 'chat'],
@@ -52,11 +56,17 @@ final class TestKernel extends Kernel
         $container->extension('security', [
             'password_hashers' => ['Symfony\Component\Security\Core\User\InMemoryUser' => 'plaintext'],
             'role_hierarchy' => ['ROLE_ADMIN' => ['ROLE_USER']],
-            'providers' => ['users' => ['memory' => ['users' => [
-                'user' => ['password' => 'user', 'roles' => ['ROLE_USER']],
-                'admin' => ['password' => 'admin', 'roles' => ['ROLE_ADMIN']],
-            ]]]],
-            'firewalls' => ['main' => ['stateless' => true, 'http_basic' => true]],
+            'providers' => [
+                'users' => ['memory' => ['users' => [
+                    'user' => ['password' => 'user', 'roles' => ['ROLE_USER']],
+                    'admin' => ['password' => 'admin', 'roles' => ['ROLE_ADMIN']],
+                ]]],
+                'chat_users' => ['entity' => ['class' => User::class, 'property' => 'email']],
+            ],
+            'firewalls' => [
+                'chat' => ['pattern' => '^/conversation', 'stateless' => true, 'provider' => 'chat_users', 'custom_authenticators' => [HeaderAuthenticator::class]],
+                'main' => ['stateless' => true, 'provider' => 'users', 'http_basic' => true],
+            ],
         ]);
         $container->extension('doctrine', [
             'dbal' => ['url' => '%env(resolve:DATABASE_URL)%'],
@@ -69,7 +79,16 @@ final class TestKernel extends Kernel
                 ]],
             ],
         ]);
-        $container->extension('mibtech_foundry', ['chat' => ['user_class' => User::class, 'tools' => ['reading_bound' => 3]]]);
+        $container->extension('mibtech_foundry', ['chat' => [
+            'user_class' => User::class,
+            'access_expression' => "is_granted('ROLE_USER')",
+            'platform' => ScriptedPlatform::class,
+            'model' => ScriptedPlatform::CHAT_MODEL,
+            'title_model' => ScriptedPlatform::TITLE_MODEL,
+            'budget' => ['per_person_month' => 100_000],
+            'worker' => ['transport' => 'chat', 'statement_timeout_ms' => 25_000],
+            'tools' => ['reading_bound' => 3],
+        ]]);
         $container->extension('api_platform', [
             'title' => 'Aggregate bundle test',
             'mapping' => ['paths' => ['%kernel.project_dir%/Entity']],
@@ -81,6 +100,8 @@ final class TestKernel extends Kernel
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set('logger', NullLogger::class);
+        $services->set(ScriptedPlatform::class);
+        $services->set(HeaderAuthenticator::class);
         $services->load('Mibtech\FoundryBundle\Tests\Fixtures\Extension\\', __DIR__.'/Extension');
         $services->load('Mibtech\FoundryBundle\Tests\Fixtures\Worker\\', __DIR__.'/Worker')->exclude(__DIR__.'/Worker/ChatTurn.php');
         $services->set('test.orders_status_filter', SearchFilter::class)->arg('$properties', ['orders.status' => 'exact'])->tag('api_platform.filter');

@@ -35,8 +35,8 @@ final class ChatExtensionTest extends KernelTestCase
         self::assertTrue(new UserRightsWritePolicy()->allows(new InMemoryUser('person', null), new Post()));
     }
 
-    public function testTheAccessExpressionDefaultsToTheChatPermission(): void
+    public function testTheAccessExpressionIsTheProjectsOwn(): void
     {
-        self::assertSame("is_granted('chat:use')", self::getContainer()->getParameter('mibtech_foundry.chat.access_expression'));
+        self::assertSame("is_granted('ROLE_USER')", self::getContainer()->getParameter('mibtech_foundry.chat.access_expression'));
     }
 }

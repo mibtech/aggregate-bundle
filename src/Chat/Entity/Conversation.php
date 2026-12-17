@@ -2,20 +2,79 @@
 
 namespace Mibtech\FoundryBundle\Chat\Entity;
 
+use ApiPlatform\Metadata\ApiProperty;
+use ApiPlatform\Metadata\Delete;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\Metadata\Patch;
+use ApiPlatform\OpenApi\Model\Operation as OpenApiOperation;
+use ApiPlatform\OpenApi\Model\Response as OpenApiResponse;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
+use Mibtech\FoundryBundle\Chat\ChatAccess;
 use Mibtech\FoundryBundle\Chat\ConversationBusy;
+use Mibtech\FoundryBundle\Chat\Dto\ConversationRenameInput;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationRepository;
+use Mibtech\FoundryBundle\Chat\State\ConversationDeleteProcessor;
+use Mibtech\FoundryBundle\Chat\State\ConversationRenameProcessor;
+use Mibtech\FoundryBundle\Chat\State\ConversationStreamProvider;
 use Symfony\Component\Security\Core\User\UserInterface;
+use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Serializer\Attribute\SerializedName;
+use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 
 #[ORM\Entity(repositoryClass: ConversationRepository::class)]
 #[ORM\Index(name: 'conversation_owner_list_idx', columns: ['user_id', 'deleted_at', 'updated_at'])]
 #[ORM\Index(name: 'conversation_deleted_at_idx', columns: ['deleted_at'])]
 #[ORM\Index(name: 'conversation_updated_at_idx', columns: ['updated_at'])]
+#[GetCollection(
+    description: 'Your chat conversations, most recent activity first. A conversation is erased `retention_days` after its last message, and a deleted one `purge_days` after its deletion.',
+    security: ChatAccess::GRANTED,
+    normalizationContext: ['groups' => [self::READ], 'skip_null_values' => false],
+    order: ['updatedAt' => 'DESC'],
+)]
+#[Get(
+    description: 'One of your conversations with its messages in order. Another person\'s conversation, or a deleted one, is not found.',
+    security: ChatAccess::GRANTED,
+    normalizationContext: ['groups' => [self::READ, 'conversation:get', ConversationMessage::READ], 'skip_null_values' => false, AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true],
+)]
+#[Get(
+    uriTemplate: '/conversations/{id}/stream',
+    description: self::STREAM_DESCRIPTION,
+    openapi: new OpenApiOperation(
+        responses: [
+            '200' => new OpenApiResponse('The answer being written, one server-sent event per part from its start (or after `Last-Event-ID`), then live, ending with `data: [DONE]`.', new \ArrayObject(['text/event-stream' => ['schema' => ['type' => 'string']]])),
+            '204' => new OpenApiResponse('No answer is being written in this conversation.'),
+        ],
+        summary: 'Follow the answer being written',
+        description: self::STREAM_DESCRIPTION,
+    ),
+    outputFormats: ['sse' => ['text/event-stream']],
+    security: ChatAccess::GRANTED,
+    provider: ConversationStreamProvider::class,
+    name: 'mibtech_foundry_conversation_stream',
+)]
+#[Patch(
+    description: 'Rename one of your conversations; a title you set is never replaced by a generated one.',
+    security: ChatAccess::GRANTED,
+    normalizationContext: ['groups' => [self::READ], 'skip_null_values' => false],
+    denormalizationContext: ['allow_extra_attributes' => false],
+    input: ConversationRenameInput::class,
+    processor: ConversationRenameProcessor::class,
+)]
+#[Delete(
+    description: 'Delete one of your conversations: it leaves your list at once and is erased `purge_days` later.',
+    security: ChatAccess::GRANTED,
+    processor: ConversationDeleteProcessor::class,
+)]
 class Conversation
 {
+    public const string READ = 'conversation:read';
+
+    private const string STREAM_DESCRIPTION = 'Follow the answer being written in one of your conversations, as `POST /conversation_messages` streams it: the AI SDK\'s resume. The parts already written are replayed, then the rest follows live; `204` when no answer is being written.';
+
     public const string DEFAULT_AGENT = 'default';
 
     #[ORM\Id]
@@ -31,6 +90,8 @@ class Conversation
     private string $agent = self::DEFAULT_AGENT;
 
     #[ORM\Column(nullable: true)]
+    #[Groups([self::READ])]
+    #[ApiProperty(description: 'Null until a title is generated after the first answer, or the person sets one.')]
     private ?string $title = null;
 
     #[ORM\Column(options: ['default' => false])]
@@ -57,9 +118,11 @@ class Conversation
     private ?ConversationMessage $activeLeaf = null;
 
     #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE)]
+    #[Groups([self::READ])]
     private \DateTimeImmutable $createdAt;
 
     #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE)]
+    #[Groups([self::READ])]
     private \DateTimeImmutable $updatedAt;
 
     #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE, nullable: true)]
@@ -218,6 +281,8 @@ class Conversation
     }
 
     /** @return list<ConversationMessage> */
+    #[Groups(['conversation:get'])]
+    #[SerializedName('messages')]
     public function getThread(): array
     {
         $this->messages->toArray(); // one query loads every parent the walk reads
@@ -243,6 +308,13 @@ class Conversation
     }
 
     public function getActiveAnswer(): ?ConversationMessage
+    {
+        return $this->activeAnswer;
+    }
+
+    #[Groups([self::READ])]
+    #[ApiProperty(description: 'The answer being written in this conversation, queued or running, to follow at its `/stream`; null when none is.', readableLink: false)]
+    public function getRunningAnswer(): ?ConversationMessage
     {
         return $this->activeAnswer;
     }

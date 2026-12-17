@@ -5,7 +5,7 @@ Foundry's Symfony bundle for API Platform resources:
 - query filters with operators, validated values and documented OpenAPI forms;
 - aggregate endpoints: `GET /{resource}/aggregate` groups the rows the collection serves and returns counts, sums, averages, minimums, maximums and distinct counts per group, with totals;
 - sensitive fields: hidden or pseudonymised for any caller but a person signed in to the API;
-- the foundations of the in-app AI chat (its storage, extension points and read tools); the chat itself is not served yet.
+- an in-app AI chat: conversations streamed in the Vercel AI SDK UI message stream, answered by a Messenger worker that reads the API as the person.
 
 Requires PHP 8.5, Symfony 8.1, API Platform 5 with Doctrine ORM 3, and PostgreSQL (the queries use `date_trunc` and window functions).
 
@@ -125,18 +125,45 @@ Pseudonyms are an HMAC of the value under a secret, read from `FOUNDRY_PSEUDONYM
 
 ## Chat
 
-Off by default. Enable it with the entity of the people who chat:
+Off by default. Enable it with the entity of the people who chat and the model that answers:
 
 ```yaml
 mibtech_foundry:
     chat:
         user_class: App\Entity\User
+        model: claude-sonnet-4-6
         # access_expression: "is_granted('chat:use')"
+        # platform: mibtech_foundry.chat.anthropic_platform   # any Symfony AI platform service
+        # title_model: ~                                      # the chat's model when null
+        # system_prompt: ...
+        # languages: { en: English, fr: French, ar: Arabic }  # the locales an answer may be written in
+        # max_message_chars: 8000
+        # max_output_tokens: 32000
+        # context_threshold: 40000    # tokens; above it, a conversation is trimmed after an answer
+        # verbatim_turns: 3           # the latest questions a trimming keeps as they are
+        # summary_instruction: ...
+        # retention_days: 180         # after its last message
+        # purge_days: 30              # after its deletion
+        # budget:
+        #     per_person_month: 5000000
+        #     per_month: 5000000
+        #     cost_weights: { input: 1.0, cache_write: 1.25, cache_read: 0.1, output: 5.0 }
+        # worker:
+        #     transport: chat
+        #     statement_timeout_ms: ~
         # tools:
         #     reading_bound: 1000
 ```
 
 The bundle maps its entities (`Conversation`, `ConversationMessage`, `ConversationMessageEvent`), resolves their user relation to `user_class`, and declares the `write_proposal` table, which only DBAL writes. It ships no migrations: generate them in your project with `bin/console doctrine:migrations:diff`. PostgreSQL only.
+
+The chat runs on Symfony AI `1.0.0-BETA1`. A project at the default `minimum-stability: stable` allows it by requiring the same versions itself:
+
+```bash
+composer require symfony/ai-platform:1.0.0-BETA1 symfony/ai-agent:1.0.0-BETA1 symfony/ai-anthropic-platform:1.0.0-BETA1
+```
+
+The default platform is Anthropic's, with the key in `ANTHROPIC_API_KEY`, read when the first answer is written.
 
 | Service | Default | Replace it to |
 |---|---|---|
@@ -152,6 +179,58 @@ Define your own service under the interface's name to replace the default.
 A result never holds more than `reading_bound` rows; above it, the result is cut and says so. A refusal or a failure is a result the model reads, with no internal detail.
 
 The tools read through the `http_kernel` service, not the Kernel: in a Messenger worker, `Kernel::handle()` resets the services, the token included, from its second call. Call `actAsChat()` at the start of each message, as the worker resets the services after each one.
+
+### Routes
+
+Each route is the access expression's and the owner's only: another person's conversation, or a deleted one, is not found. The chat itself never reaches them, so its tools neither list nor read them.
+
+| Route | Does |
+|---|---|
+| `GET /conversations` | Your conversations, latest activity first. |
+| `GET /conversations/{id}` | One of them, with the messages shown, in order. |
+| `PATCH /conversations/{id}` | Renames it; a title you set is never replaced by a generated one. |
+| `DELETE /conversations/{id}` | Leaves your list at once; erased `purge_days` later. |
+| `GET /conversations/{id}/stream` | Follows the answer being written, from `Last-Event-ID` when sent; `204` when none is. |
+| `POST /conversation_messages` | Sends a message (with `conversation: null`, starts a conversation) and streams its answer. With `toolOutputs` instead of text, resumes an answer that waits for the client. |
+| `GET /conversation_messages/{id}` | One message. |
+| `POST /conversation_messages/{id}/stop` | Stops an answer being written; a queued one ends at once. |
+| `POST /conversation_messages/{id}/regenerate` | Answers a question again, or a new version of it with `text`. |
+| `POST /conversation_messages/{id}/select` | Shows another version of a message. |
+
+An answer streams as server-sent events in the Vercel AI SDK UI message stream, version 1 (`x-vercel-ai-ui-message-stream: v1`), and ends with `data: [DONE]`. Each event has an id, so a client that lost the connection follows again from where it stopped. A refusal is a problem document with a translated `detail` and a `reason`: `chat.message_in_progress` (409), `chat.not_regenerable` (409), `chat.no_pending_tool_call` (409), `chat.tool_outputs_mismatch` (422), and `chat.personal_budget_exhausted` or `chat.budget_exhausted` (429) once a monthly budget is spent.
+
+`clientTools` declares the tools the client runs on its own screen (name, description and JSON input schema). The model may call one: the call streams as `tool-input-available`, the answer ends `awaiting_client`, and the client sends the outputs back as `toolOutputs`.
+
+### Worker
+
+The answers are written by a Messenger worker. Define the transport that `worker.transport` names (Doctrine fits: the answer and its job are stored in one transaction), and run a worker container beside the API:
+
+```yaml
+framework:
+    messenger:
+        transports:
+            chat:
+                dsn: 'doctrine://default?queue_name=chat'
+                retry_strategy: { max_retries: 2, delay: 1000 }
+                options: { redeliver_timeout: 300 }
+```
+
+```yaml
+# compose.yaml
+services:
+  chat-worker:
+    image: ${IMAGES_PREFIX:-}app-php
+    command: ['php', 'bin/console', 'messenger:consume', 'chat', 'scheduler_chat', '--time-limit=3600']
+    restart: unless-stopped
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?}
+    depends_on:
+      - database
+```
+
+The worker takes each answer once, runs the turn as its owner (`ChatIdentityInterface::actAsChat()`), and reads in the language of the person's request, carried in the message since a worker has no request. A redelivered answer that already started is skipped. Each answer beats while it runs; the `chat` schedule (`scheduler_chat`) declares an answer whose worker stopped beating lost every minute, and erases conversations past `retention_days` and `purge_days` once a day. Several workers can run side by side.
+
+The model is called through `MeteredPlatform`, which refuses a call once a budget is spent and caps its output to what is left. An answer cut at `max_output_tokens` goes on from where it stopped, up to three times. After an answer, the worker titles the conversation and, above `context_threshold`, clears old tool results or summarises its start.
 
 ## License
 

@@ -6,6 +6,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 /**
  * Reads a REST path as an internal sub-request, so a tool travels the resource's real route: its
@@ -33,6 +34,7 @@ final readonly class SubRequestReader
     public function __construct(
         private HttpKernelInterface $httpKernel,
         private RequestStack $requestStack,
+        private TranslatorInterface $translator,
     ) {
     }
 
@@ -65,7 +67,8 @@ final readonly class SubRequestReader
     /**
      * The problem document's own message, when the resource refused the request in terms the
      * caller can act on, and only then. A 404 keeps the tool's own wording, which says what the
-     * terse upstream one cannot: not found, or outside your access.
+     * terse upstream one cannot: not found, or outside your access. A message the bundle wrote as
+     * a key of its `errors` domain is read in the caller's language.
      */
     public function refusal(Response $response): ?string
     {
@@ -77,7 +80,7 @@ final readonly class SubRequestReader
         foreach (['detail', 'description'] as $key) {
             $message = $body[$key] ?? null;
             if (\is_string($message) && '' !== $message) {
-                return $message;
+                return $this->translator->trans($message, [], 'errors', $this->requestStack->getCurrentRequest()?->getLocale());
             }
         }
 

@@ -4,6 +4,7 @@ namespace Mibtech\FoundryBundle\Chat\Repository;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
+use Mibtech\FoundryBundle\Chat\CostWeights;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Symfony\Component\Security\Core\User\UserInterface;
 
@@ -28,6 +29,27 @@ class ConversationMessageRepository extends ServiceEntityRepository
             ->setMaxResults(1)
             ->getQuery()
             ->getOneOrNullResult();
+    }
+
+    public function costSince(\DateTimeImmutable $since, CostWeights $weights, ?UserInterface $person = null): int
+    {
+        $query = $this->createQueryBuilder('message')
+            ->select(\sprintf(
+                'COALESCE(SUM(message.usage.input * %F + message.usage.cacheWritten * %F + message.usage.cached * %F + message.usage.output * %F), 0)',
+                $weights->input,
+                $weights->cacheWrite,
+                $weights->cacheRead,
+                $weights->output,
+            ))
+            ->where('message.createdAt >= :since')
+            ->setParameter('since', $since);
+        if (null !== $person) {
+            $query->join('message.conversation', 'conversation')
+                ->andWhere('conversation.user = :person')
+                ->setParameter('person', $person);
+        }
+
+        return (int) round((float) $query->getQuery()->getSingleScalarResult());
     }
 
     /** @return array{status: ?string, started: bool}|null */
