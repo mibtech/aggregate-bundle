@@ -46,6 +46,6 @@ final readonly class ChatAfterAnswer
 
     private function logFailure(Conversation $conversation, \Throwable $failure): void
     {
-        $this->logger->warning('Chat after-answer step failed for conversation {conversation}: {error}', ['conversation' => $conversation->getId(), 'error' => $failure->getMessage(), 'exception' => $failure]);
+        $this->logger->error('Chat after-answer step failed for conversation {conversation}: {error}', ['conversation' => $conversation->getId(), 'error' => $failure->getMessage(), 'exception' => $failure]);
     }
 }

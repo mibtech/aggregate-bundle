@@ -32,18 +32,20 @@ final class ScriptedAnthropic implements ClientInterface
     public function sendRequest(RequestInterface $request): ResponseInterface
     {
         $raw = (string) $request->getBody();
-        /** @var array{model: string, system?: string, messages: list<array{role: string, content: mixed}>, thinking?: array<string, mixed>, tools?: list<array<string, mixed>>, stream?: bool} $body */
+        /** @var array{model: string, system?: string, messages: list<array{role: string, content: mixed}>, thinking?: array<string, mixed>, tools?: list<array<string, mixed>>, output_config?: array{effort?: string}, stream?: bool} $body */
         $body = json_decode($raw, true, flags: \JSON_THROW_ON_ERROR);
         if (!($body['stream'] ?? false)) {
             return new Response(200, ['Content-Type' => 'application/json'], json_encode([
                 'id' => 'msg_title', 'type' => 'message', 'role' => 'assistant', 'model' => $body['model'],
                 'content' => match (true) {
+                    // At a higher effort, the thinking would take the whole output.
+                    'low' !== ($body['output_config']['effort'] ?? null) => [],
                     self::TITLE_MODEL === $body['model'] => [['type' => 'text', 'text' => self::TITLE]],
                     // A summary call that comes back without text.
                     str_contains($raw, 'unsummarized') => [],
                     default => [['type' => 'text', 'text' => 'A summary.']],
                 },
-                'stop_reason' => 'end_turn', 'stop_sequence' => null, 'usage' => ['input_tokens' => 100, 'output_tokens' => 10],
+                'stop_reason' => 'low' === ($body['output_config']['effort'] ?? null) ? 'end_turn' : 'max_tokens', 'stop_sequence' => null, 'usage' => ['input_tokens' => 100, 'output_tokens' => 10],
             ], \JSON_THROW_ON_ERROR));
         }
 
