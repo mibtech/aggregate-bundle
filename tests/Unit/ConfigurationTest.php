@@ -14,10 +14,15 @@ final class ConfigurationTest extends TestCase
 {
     public function testTheChatIsOffByDefaultAndMapsNothing(): void
     {
-        self::assertSame(
-            ['enabled' => false, 'user_class' => null, 'access_expression' => "is_granted('chat:use')", 'tools' => ['reading_bound' => 1000]],
-            self::process([])['chat'],
-        );
+        $chat = self::process([])['chat'];
+        self::assertFalse($chat['enabled']);
+        self::assertSame("is_granted('chat:use')", $chat['access_expression']);
+        self::assertSame('mibtech_foundry.chat.anthropic_platform', $chat['platform']);
+        self::assertSame(['en' => 'English', 'fr' => 'French', 'ar' => 'Arabic'], $chat['languages']);
+        self::assertSame([8000, 32000, 40000, 3, 180, 30], [$chat['max_message_chars'], $chat['max_output_tokens'], $chat['context_threshold'], $chat['verbatim_turns'], $chat['retention_days'], $chat['purge_days']]);
+        self::assertSame(['per_person_month' => 5_000_000, 'per_month' => 5_000_000, 'cost_weights' => ['input' => 1.0, 'cache_write' => 1.25, 'cache_read' => 0.1, 'output' => 5.0]], $chat['budget']);
+        self::assertSame(['transport' => 'chat', 'statement_timeout_ms' => null], $chat['worker']);
+        self::assertSame(['reading_bound' => 1000], $chat['tools']);
         self::assertSame('%env(default::FOUNDRY_PSEUDONYM_KEY)%', self::process([])['pseudonym_key']);
 
         $doctrine = self::prepend([]);
@@ -29,7 +34,14 @@ final class ConfigurationTest extends TestCase
     {
         $this->expectException(InvalidConfigurationException::class);
         $this->expectExceptionMessage('user_class');
-        self::process(['chat' => ['enabled' => true]]);
+        self::process(['chat' => ['enabled' => true, 'model' => 'a-model']]);
+    }
+
+    public function testAnEnabledChatNeedsItsModel(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('mibtech_foundry.chat.model');
+        self::process(['chat' => ['user_class' => 'App\Entity\User']]);
     }
 
     public function testTheReadingBoundIsAtLeastOne(): void
@@ -39,9 +51,17 @@ final class ConfigurationTest extends TestCase
         self::process(['chat' => ['tools' => ['reading_bound' => 0]]]);
     }
 
+    public function testAnEnabledChatServesItsResourcesAndSendsItsAnswersToTheWorkerTransport(): void
+    {
+        $container = self::prepended(['chat' => ['user_class' => 'App\Entity\User', 'model' => 'a-model', 'worker' => ['transport' => 'answers']]]);
+
+        self::assertSame(['Mibtech\FoundryBundle\Chat\Message\WriteAnswer' => 'answers'], $container->getExtensionConfig('framework')[0]['messenger']['routing']);
+        self::assertStringEndsWith('/src/Chat/Entity', $container->getExtensionConfig('api_platform')[0]['mapping']['paths'][0]);
+    }
+
     public function testAnEnabledChatMapsItsEntitiesAndResolvesTheUser(): void
     {
-        $doctrine = self::prepend(['chat' => ['user_class' => 'App\Entity\User']]);
+        $doctrine = self::prepend(['chat' => ['user_class' => 'App\Entity\User', 'model' => 'a-model']]);
 
         self::assertSame(['App\Entity\User'], array_values($doctrine['orm']['resolve_target_entities']));
         self::assertSame([UserInterface::class], array_keys($doctrine['orm']['resolve_target_entities']));
@@ -70,6 +90,13 @@ final class ConfigurationTest extends TestCase
      */
     private static function prepend(array $config): array
     {
+        /* @var array{orm: array<string, mixed>} */
+        return array_replace_recursive(...self::prepended($config)->getExtensionConfig('doctrine'));
+    }
+
+    /** @param array<string, mixed> $config */
+    private static function prepended(array $config): ContainerBuilder
+    {
         $container = new ContainerBuilder();
         $container->setParameter('kernel.environment', 'test');
         $container->setParameter('kernel.build_dir', sys_get_temp_dir());
@@ -78,7 +105,6 @@ final class ConfigurationTest extends TestCase
         \assert($extension instanceof PrependExtensionInterface);
         $extension->prepend($container);
 
-        /* @var array{orm: array<string, mixed>} */
-        return array_replace_recursive(...$container->getExtensionConfig('doctrine'));
+        return $container;
     }
 }

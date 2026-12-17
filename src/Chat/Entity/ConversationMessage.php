@@ -2,17 +2,108 @@
 
 namespace Mibtech\FoundryBundle\Chat\Entity;
 
+use ApiPlatform\Metadata\ApiProperty;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\Post;
+use ApiPlatform\OpenApi\Model\Operation as OpenApiOperation;
+use ApiPlatform\OpenApi\Model\Response as OpenApiResponse;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
+use Mibtech\FoundryBundle\Chat\ChatAccess;
+use Mibtech\FoundryBundle\Chat\Dto\ConversationMessageInput;
+use Mibtech\FoundryBundle\Chat\Dto\RegenerateInput;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessagePartType;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageRole;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageStatus;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationMessageRepository;
+use Mibtech\FoundryBundle\Chat\State\RegenerateProcessor;
+use Mibtech\FoundryBundle\Chat\State\SelectMessageProcessor;
+use Mibtech\FoundryBundle\Chat\State\SendMessageProcessor;
+use Mibtech\FoundryBundle\Chat\State\StopMessageProcessor;
+use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 
 #[ORM\Entity(repositoryClass: ConversationMessageRepository::class)]
 #[ORM\UniqueConstraint(name: 'conversation_message_client_reference_uniq', columns: ['conversation_id', 'client_reference'])]
+#[Get(
+    description: 'One of your messages. An answer still being written has no status yet: read it again until it has one.',
+    security: ChatAccess::GRANTED,
+    normalizationContext: ['groups' => [self::READ], 'skip_null_values' => false, AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true],
+)]
+#[Post(
+    description: self::SEND_DESCRIPTION,
+    openapi: new OpenApiOperation(
+        responses: [
+            '200' => new OpenApiResponse('The answer, one server-sent event per part, ending with `data: [DONE]`.', new \ArrayObject(['text/event-stream' => ['schema' => ['type' => 'string']]])),
+            '409' => new OpenApiResponse('`chat.message_in_progress`: an answer is in progress on this conversation, or this `clientReference` was already sent; `message` names it. `chat.no_pending_tool_call`: `toolOutputs` were sent but no answer of the conversation awaits them.'),
+            '422' => new OpenApiResponse('A validation problem, or `chat.tool_outputs_mismatch`: `toolOutputs` must hold exactly one output per call the answer awaits.'),
+            '429' => new OpenApiResponse('`chat.personal_budget_exhausted` or `chat.budget_exhausted`: your monthly chat budget, or everyone\'s, is spent.'),
+        ],
+        summary: 'Send a message to the chat',
+        description: self::SEND_DESCRIPTION,
+    ),
+    status: 200,
+    outputFormats: ['sse' => ['text/event-stream']],
+    security: ChatAccess::GRANTED,
+    denormalizationContext: ['groups' => [self::CREATE], 'allow_extra_attributes' => false],
+    input: ConversationMessageInput::class,
+    processor: SendMessageProcessor::class,
+)]
+#[Post(
+    uriTemplate: '/conversation_messages/{id}/stop',
+    status: 200,
+    description: 'Stop one of your answers being written: no further tool runs, what was written is kept and the answer ends interrupted; a queued answer ends at once. A message already final is returned unchanged.',
+    security: ChatAccess::GRANTED,
+    normalizationContext: ['groups' => [self::READ], 'skip_null_values' => false, AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true],
+    input: false,
+    read: true,
+    processor: StopMessageProcessor::class,
+    name: 'mibtech_foundry_conversation_message_stop',
+)]
+#[Post(
+    uriTemplate: '/conversation_messages/{id}/regenerate',
+    description: self::REGENERATE_DESCRIPTION,
+    openapi: new OpenApiOperation(
+        responses: [
+            '200' => new OpenApiResponse('The new answer, streamed as `POST /conversation_messages` streams one; its `start` names in `replaces` the version it replaces.', new \ArrayObject(['text/event-stream' => ['schema' => ['type' => 'string']]])),
+            '409' => new OpenApiResponse('`chat.message_in_progress`: an answer is being written in this conversation; `message` names it. `chat.not_regenerable`: the message is an answer, not a question.'),
+            '422' => new OpenApiResponse('A validation problem.'),
+            '429' => new OpenApiResponse('`chat.personal_budget_exhausted` or `chat.budget_exhausted`: your monthly chat budget, or everyone\'s, is spent.'),
+        ],
+        summary: 'Answer one of your questions again, or edit it',
+        description: self::REGENERATE_DESCRIPTION,
+    ),
+    status: 200,
+    outputFormats: ['sse' => ['text/event-stream']],
+    security: ChatAccess::GRANTED,
+    denormalizationContext: ['groups' => [self::CREATE], 'allow_extra_attributes' => false],
+    input: RegenerateInput::class,
+    read: true,
+    processor: RegenerateProcessor::class,
+    name: 'mibtech_foundry_conversation_message_regenerate',
+)]
+#[Post(
+    uriTemplate: '/conversation_messages/{id}/select',
+    status: 200,
+    description: 'Show a version of one of your messages: the conversation then follows it down to its newest reply (a message already shown changes nothing), and is returned as shown. The versions no longer shown stay. 409 `chat.message_in_progress` while an answer is being written.',
+    security: ChatAccess::GRANTED,
+    normalizationContext: ['groups' => [Conversation::READ, 'conversation:get', self::READ], 'skip_null_values' => false, AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true],
+    input: false,
+    output: Conversation::class,
+    read: true,
+    processor: SelectMessageProcessor::class,
+    name: 'mibtech_foundry_conversation_message_select',
+)]
 class ConversationMessage
 {
+    public const string READ = 'conversation_message:read';
+
+    public const string CREATE = 'conversation_message:create';
+
+    private const string SEND_DESCRIPTION = 'Send a message; the answer is written in the background and streams back on the same response as server-sent events in the Vercel AI SDK UI message stream protocol, version 1. A transient `data-status` part `{queued: true}` says the answer waits for a free worker, `{queued: false}` that it started. A closed connection leaves the answer running: follow it again at `GET /conversations/{id}/stream`. Tools declared in `clientTools` are the client\'s: a call to one streams as `tool-input-available` (`dynamic: true`) and the answer ends `awaiting_client`; send their `toolOutputs` instead of text and the same answer resumes.';
+
+    private const string REGENERATE_DESCRIPTION = 'Answer one of your questions again, or edit it with `text`: a new version of the question, or of its answer, is written and shown, and the earlier versions stay.';
+
     public const string TOOL_AWAITING = 'input-available';
 
     public const string TOOL_DONE = 'output-available';
@@ -24,6 +115,7 @@ class ConversationMessage
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]
+    #[Groups([self::READ])]
     private ?int $id = null;
 
     #[ORM\ManyToOne(inversedBy: 'messages')]
@@ -31,6 +123,7 @@ class ConversationMessage
     private Conversation $conversation;
 
     #[ORM\Column(enumType: ConversationMessageRole::class)]
+    #[Groups([self::READ])]
     private ConversationMessageRole $role;
 
     #[ORM\ManyToOne]
@@ -43,10 +136,40 @@ class ConversationMessage
 
     /** @var list<array<string, mixed>> */
     #[ORM\Column(type: Types::JSON)]
+    #[Groups([self::READ])]
+    #[ApiProperty(schema: [
+        'type' => 'array',
+        'items' => [
+            'type' => 'object',
+            'properties' => [
+                'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value]],
+                'text' => ['type' => 'string'],
+                'toolCallId' => ['type' => 'string'],
+                'toolName' => ['type' => 'string'],
+                'state' => ['type' => 'string', 'enum' => [self::TOOL_AWAITING, self::TOOL_DONE, self::TOOL_FAILED]],
+                'input' => ['type' => 'object'],
+                'output' => new \ArrayObject(),
+                'errorText' => ['type' => 'string'],
+            ],
+            'required' => ['type'],
+        ],
+    ])]
     private array $parts = [];
 
     /** @var list<array{tool: string, resource: string, url: string}> */
     #[ORM\Column(type: Types::JSON, options: ['default' => '[]'])]
+    #[Groups([self::READ])]
+    #[ApiProperty(
+        description: 'What the answer read through the chat\'s tools, in order: the API call of each read (relative, without paging), for a client to open in its own screens.',
+        schema: [
+            'type' => 'array',
+            'items' => [
+                'type' => 'object',
+                'properties' => ['tool' => ['type' => 'string'], 'resource' => ['type' => 'string'], 'url' => ['type' => 'string']],
+                'required' => ['tool', 'resource', 'url'],
+            ],
+        ],
+    )]
     private array $reads = [];
 
     /** @var list<array<string, mixed>>|null */
@@ -54,9 +177,12 @@ class ConversationMessage
     private ?array $turnRecord = null;
 
     #[ORM\Column(nullable: true, enumType: ConversationMessageStatus::class)]
+    #[Groups([self::READ])]
     private ?ConversationMessageStatus $status = null;
 
     #[ORM\Column(length: 64, nullable: true)]
+    #[Groups([self::READ])]
+    #[ApiProperty(description: 'Why the answer failed: the `errorCode` of the stream\'s `finish`; null unless `status` is `failed`.')]
     private ?string $errorCode = null;
 
     #[ORM\Embedded(columnPrefix: 'usage_')]
@@ -82,6 +208,7 @@ class ConversationMessage
     private ?string $modelText = null;
 
     #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE)]
+    #[Groups([self::READ])]
     private \DateTimeImmutable $createdAt;
 
     private function __construct(Conversation $conversation, ConversationMessageRole $role, \DateTimeImmutable $now)
@@ -122,9 +249,19 @@ class ConversationMessage
         return $this->conversation;
     }
 
+    #[Groups([self::READ])]
+    #[ApiProperty(description: 'The message this one follows: an answer follows its question, a question the answer it replies to; null for a first question.', readableLink: false)]
     public function getParent(): ?self
     {
         return $this->parent;
+    }
+
+    /** @return list<self> */
+    #[Groups([self::READ])]
+    #[ApiProperty(description: 'The versions of this message, oldest first, itself included: the questions edited from one another, or the answers retried for one question. Select one to show it.', readableLink: false)]
+    public function getVersions(): array
+    {
+        return $this->conversation->childrenOf($this->parent);
     }
 
     /** For an answer: the version it was made to replace, itself or through its edited question. */
@@ -311,6 +448,13 @@ class ConversationMessage
         $this->usage = $this->usage->addCost($usage);
     }
 
+    /** @return array{model: ?string, input: int, output: int, cached: int}|null */
+    #[Groups([self::READ])]
+    public function getTokenUsage(): ?array
+    {
+        return $this->usage->toArray();
+    }
+
     public function getUsage(): TokenSpend
     {
         return $this->usage;
@@ -334,6 +478,11 @@ class ConversationMessage
     }
 
     /** @return array{query: string}|null */
+    #[Groups([self::READ])]
+    #[ApiProperty(
+        description: 'What the person was looking at when they sent this message, as the client sent it: the API call behind the page. Null when none was sent, and on answers.',
+        schema: ['type' => ['object', 'null'], 'properties' => ['query' => ['type' => 'string']], 'required' => ['query']],
+    )]
     public function getContext(): ?array
     {
         $query = $this->context['query'] ?? null;

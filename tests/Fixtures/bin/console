@@ -1,0 +1,10 @@
+#!/usr/bin/env php
+<?php
+
+use Mibtech\FoundryBundle\Tests\Fixtures\TestKernel;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
+use Symfony\Component\Console\Input\ArgvInput;
+
+require dirname(__DIR__, 3).'/vendor/autoload.php';
+
+exit(new Application(new TestKernel('test', true))->run(new ArgvInput()));

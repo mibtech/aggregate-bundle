@@ -10,9 +10,6 @@ use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Contact;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\Region;
 use Mibtech\FoundryBundle\Tests\Fixtures\Worker\ChatTurn;
 use Mibtech\FoundryBundle\Tests\Fixtures\Worker\ChatTurnHandler;
-use Symfony\Bundle\FrameworkBundle\Console\Application;
-use Symfony\Component\Console\Input\ArrayInput;
-use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 final class ChatWorkerTest extends FoundryApiTestCase
@@ -68,21 +65,6 @@ final class ChatWorkerTest extends FoundryApiTestCase
         self::assertCount(\count($turns), ChatTurnHandler::$turns, $output);
 
         return ChatTurnHandler::$turns;
-    }
-
-    /** @param array<string, mixed> $input */
-    private static function console(array $input): string
-    {
-        $kernel = self::$kernel;
-        \assert(null !== $kernel);
-        $application = new Application($kernel);
-        $application->setAutoExit(false);
-        $output = new BufferedOutput();
-        $status = $application->run(new ArrayInput($input), $output);
-        $text = $output->fetch();
-        self::assertSame(0, $status, $text);
-
-        return $text;
     }
 
     private static function pseudonym(string $value): string
