@@ -11,7 +11,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 
 final class RegenerateInput
 {
-    #[ApiProperty(description: 'The question edited: a new version of it is answered. Absent, the question is answered again as it was.')]
+    #[ApiProperty(description: 'The question edited: a new version of it, with the files of the question, is answered. Absent, the question is answered again as it was.')]
     #[Groups([ConversationMessage::CREATE])]
     #[Assert\When(expression: 'this.text !== null', constraints: [new Assert\NotBlank(message: 'conversation_message.text.required', normalizer: 'trim')])]
     #[ChatMessageLength]

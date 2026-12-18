@@ -2,6 +2,11 @@
 
 namespace Mibtech\FoundryBundle\Chat;
 
+use Anthropic\Beta\Messages\BetaCitationCharLocation;
+use Anthropic\Beta\Messages\BetaCitationContentBlockLocation;
+use Anthropic\Beta\Messages\BetaCitationPageLocation;
+use Anthropic\Beta\Messages\BetaCitationsDelta;
+use Anthropic\Beta\Messages\BetaMessage;
 use Anthropic\Beta\Messages\BetaRawContentBlockDeltaEvent;
 use Anthropic\Beta\Messages\BetaRawContentBlockStartEvent;
 use Anthropic\Beta\Messages\BetaServerToolUseBlock;
@@ -11,6 +16,7 @@ use Anthropic\Beta\Messages\BetaToolUseBlock;
 use Anthropic\Beta\Messages\BetaWebFetchBlock;
 use Anthropic\Beta\Messages\BetaWebFetchToolResultBlock;
 use Anthropic\Beta\Messages\BetaWebSearchToolResultBlock;
+use Anthropic\Core\Exceptions\APIStatusException;
 use Doctrine\ORM\EntityManagerInterface;
 use Mibtech\FoundryBundle\Chat\Dto\ClientToolOutput;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
@@ -39,6 +45,7 @@ final readonly class ChatStream
         private StopSignal $stopSignal,
         private ChatSpend $spend,
         private ContextBuilder $contextBuilder,
+        private ChatFiles $files,
         private TurnRecord $turnRecord,
         private ConversationRepository $conversations,
         private EntityManagerInterface $em,
@@ -121,8 +128,13 @@ final readonly class ChatStream
                 $stream->toolCall($id, $name, $input);
             },
         );
+        $files = $this->files->upload($turn->conversation);
+        $attached = [];
+        foreach ($files as $file) {
+            $attached[(string) $file->anthropicFileId] = $file;
+        }
         $system = $this->contextBuilder->system($turn->conversation);
-        $context = $this->contextBuilder->build($turn->conversation, $turn->answer);
+        $context = $this->contextBuilder->build($turn->conversation, $turn->answer, $files);
         $turnMessages = $this->priorOf($turn);
         $sinceCut = [\count($turnMessages), $stream->stepProgress()];
         $stalled = false;
@@ -131,9 +143,25 @@ final readonly class ChatStream
 
         while (true) {
             $stream->startStep();
-            $message = $this->claude->stream($system, [...$context, ...$turnMessages], $toolbox->definitions(), fn (object $event) => $this->forward($event, $stream, $stop));
+            $call = fn (?string $container): BetaMessage => $this->claude->stream($system, [...$context, ...$turnMessages], $toolbox->definitions(), $container, fn (object $event) => $this->forward($event, $stream, $stop, $attached));
+            $container = $turn->conversation->getContainer($this->clock->now());
+            try {
+                $message = $call($container);
+            } catch (APIStatusException $failure) {
+                if (null === $container || !self::isContainerGone($failure)) {
+                    throw $failure;
+                }
+                $this->conversations->rememberContainer($turn->conversation, null, null);
+                $message = $call(null);
+            }
             /** @var list<array<string, mixed>> $content */
             $content = TurnRecord::wire($message->content);
+            if (null !== $message->container) {
+                $this->conversations->rememberContainer($turn->conversation, $message->container->id, \DateTimeImmutable::createFromInterface($message->container->expiresAt));
+            }
+            foreach ($this->files->created($turn->conversation, $content) as $file) {
+                $stream->file($this->files->part($file));
+            }
 
             if ('max_tokens' === $message->stopReason) {
                 $advanced = $sinceCut !== [\count($turnMessages), $stream->stepProgress()];
@@ -273,13 +301,17 @@ final readonly class ChatStream
         return [...$before, ...$after];
     }
 
-    private function forward(object $event, UiMessageStream $stream, StopSignal $stop): void
+    /**
+     * @param array<string, FileRef> $attached the conversation's files, by their id at Anthropic
+     */
+    private function forward(object $event, UiMessageStream $stream, StopSignal $stop, array $attached): void
     {
         $stream->alive();
         if ($event instanceof BetaRawContentBlockDeltaEvent) {
             match (true) {
                 $event->delta instanceof BetaThinkingDelta => $stream->reasoning($event->delta->thinking),
                 $event->delta instanceof BetaTextDelta => $stream->text($event->delta->text),
+                $event->delta instanceof BetaCitationsDelta => self::cite($event->delta->citation, $stream, $attached),
                 default => null,
             };
         }
@@ -301,6 +333,31 @@ final readonly class ChatStream
         if ($stop->requested()) {
             throw new ChatStopped();
         }
+    }
+
+    /** The API refuses a container that has expired: the call then runs without it, in a new one. */
+    private static function isContainerGone(APIStatusException $failure): bool
+    {
+        return \in_array($failure->status, [400, 404], true)
+            && (str_contains((string) $failure->getErrorCode(), 'container') || str_contains(strtolower((string) $failure->getAPIMessage()), 'container'));
+    }
+
+    /**
+     * A citation of an attached document streams as the AI SDK's own Anthropic provider sends it.
+     *
+     * @param array<string, FileRef> $attached
+     */
+    private static function cite(object $citation, UiMessageStream $stream, array $attached): void
+    {
+        $isDocument = $citation instanceof BetaCitationCharLocation || $citation instanceof BetaCitationPageLocation || $citation instanceof BetaCitationContentBlockLocation;
+        $file = $isDocument ? ($attached[(string) $citation->fileID] ?? null) : null;
+        if (null === $file) {
+            return;
+        }
+        /** @var array<string, mixed> $wire */
+        $wire = TurnRecord::wire($citation);
+        unset($wire['file_id']);
+        $stream->sourceDocument($file->mediaType, $file->filename, $wire);
     }
 
     private function close(ChatTurn $turn, UiMessageStream $stream, AnswerOutcome $outcome): void

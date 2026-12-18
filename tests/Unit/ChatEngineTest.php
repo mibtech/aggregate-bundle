@@ -7,6 +7,7 @@ use Anthropic\Core\Exceptions\APIStatusException;
 use Anthropic\Lib\Streaming\MessageAccumulator;
 use ApiPlatform\Metadata\IriConverterInterface;
 use Mibtech\FoundryBundle\Chat\AnswerFailure;
+use Mibtech\FoundryBundle\Chat\ChatFiles;
 use Mibtech\FoundryBundle\Chat\ChatSettings;
 use Mibtech\FoundryBundle\Chat\ContextBuilder;
 use Mibtech\FoundryBundle\Chat\CostWeights;
@@ -34,6 +35,12 @@ final class ChatEngineTest extends TestCase
         self::assertSame(2, AnswerFailure::retryAfterSeconds(self::failure(200, 'rate_limit_error')), 'a rate limit in the middle of a stream says no wait');
         self::assertSame(2, AnswerFailure::retryAfterSeconds(self::failure(200, 'overloaded_error')));
         self::assertNull(AnswerFailure::retryAfterSeconds(self::failure(400, 'invalid_request_error')));
+    }
+
+    public function testAFilenameKeepsNeitherAPathNorControlOrBidiCharacters(): void
+    {
+        self::assertSame('invoicefdp.exe', ChatFiles::cleanFilename("..\\..\\etc/invoice\u{202E}fdp.exe\n"));
+        self::assertSame('file', ChatFiles::cleanFilename('../..'));
     }
 
     public function testATurnRecordKeepsEveryObjectAnObject(): void
@@ -103,7 +110,7 @@ final class ChatEngineTest extends TestCase
     {
         $iris = self::createStub(IriConverterInterface::class);
         $iris->method('getIriFromResource')->willReturn('/users/1');
-        $settings = new ChatSettings('m', 'm', 'medium', false, false, 1, 'You answer.', ['en' => 'English'], 1, 1, 1, 1, 's', 1, 1, 1, 1, new CostWeights(1.0, 1.0, 1.0, 1.0, 1.0), null);
+        $settings = new ChatSettings('m', 'm', 'medium', false, false, 1, true, 'You answer.', ['en' => 'English'], 1, 1, 1, 1, 's', 1, 1, 1, 1, new CostWeights(1.0, 1.0, 1.0, 1.0, 1.0), null);
         $builder = new ContextBuilder(new TurnRecord(), $settings, new MockClock(), $iris, PropertyAccess::createPropertyAccessor(), new SensitiveFieldResolver(), new SensitivityApplier(new PseudonymService('k')));
 
         return $builder->system(new Conversation($person, new \DateTimeImmutable()));

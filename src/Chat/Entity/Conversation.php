@@ -133,6 +133,12 @@ class Conversation
     #[ORM\OrderBy(['id' => 'ASC'])]
     private Collection $messages;
 
+    #[ORM\Column(nullable: true)]
+    private ?string $containerId = null;
+
+    #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $containerExpiresAt = null;
+
     public function __construct(UserInterface $user, \DateTimeImmutable $now)
     {
         $this->user = $user;
@@ -348,6 +354,18 @@ class Conversation
     public function getMessages(): Collection
     {
         return $this->messages;
+    }
+
+    /** The code-execution container the model last used, while it lives: the files it holds stay for the next call. */
+    public function getContainer(\DateTimeImmutable $now): ?string
+    {
+        return null !== $this->containerExpiresAt && $this->containerExpiresAt > $now ? $this->containerId : null;
+    }
+
+    public function useContainer(?string $id, ?\DateTimeImmutable $expiresAt): void
+    {
+        $this->containerId = $id;
+        $this->containerExpiresAt = $expiresAt;
     }
 
     private static function isAtOrBefore(ConversationMessage $message, ?int $boundary): bool

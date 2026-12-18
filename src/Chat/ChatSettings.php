@@ -17,6 +17,7 @@ final readonly class ChatSettings
         public bool $webSearch,
         public bool $webFetch,
         public int $webMaxUses,
+        public bool $codeExecution,
         public string $systemPrompt,
         public array $languages,
         public int $maxMessageChars,

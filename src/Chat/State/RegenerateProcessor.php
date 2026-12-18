@@ -69,7 +69,7 @@ final readonly class RegenerateProcessor implements ProcessorInterface
                 $answer->replacing($replaced);
             }
         } else {
-            $asked = ConversationMessage::fromPerson($conversation, $text, null, $messageContext, $now);
+            $asked = ConversationMessage::fromPerson($conversation, $text, null, $messageContext, $now, $question->getFileParts());
             $asked->replacing($question);
             $asked->sentToModelAs($this->contextBuilder->modelText($text, $messageContext, $this->proposals->outcomesOf($conversation)));
             $this->em->persist($asked);

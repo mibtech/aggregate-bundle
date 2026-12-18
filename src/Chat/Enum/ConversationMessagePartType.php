@@ -9,4 +9,6 @@ enum ConversationMessagePartType: string
     case StepStart = 'step-start';
     case Reasoning = 'reasoning';
     case SourceUrl = 'source-url';
+    case SourceDocument = 'source-document';
+    case File = 'file';
 }
