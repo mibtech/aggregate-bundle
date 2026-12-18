@@ -3,6 +3,7 @@
 namespace Mibtech\FoundryBundle\Tests\Chat;
 
 use Doctrine\DBAL\Connection;
+use Mibtech\FoundryBundle\Chat\ChatStream;
 use Mibtech\FoundryBundle\Tests\Fixtures\Chat\ScriptedAnthropic;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\User;
 use Symfony\Contracts\HttpClient\ResponseInterface;
@@ -127,6 +128,65 @@ final class ChatFilesTest extends ChatServerTestCase
         self::assertStringContainsString('In container_chart.', self::text($again), 'the next call runs in the container that holds the files');
     }
 
+    public function testCodeExecutionStreamsAndKeepsAProviderExecutedToolPartWithItsInputAndOutput(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('chart'))->read()));
+
+        $input = ['type' => 'bash_code_execution', 'command' => 'python chart.py'];
+        // Code execution's result as the API wrote it, in the order the SDK keeps its fields.
+        $output = [
+            'type' => 'bash_code_execution_result',
+            'content' => [['type' => 'bash_code_execution_output', 'file_id' => ScriptedAnthropic::CHART_FILE]],
+            'return_code' => 0, 'stderr' => '', 'stdout' => '',
+        ];
+        self::assertSame([
+            ['type' => 'tool-input-start', 'toolCallId' => 'srvtoolu_chart', 'toolName' => 'code_execution', 'providerExecuted' => true, 'dynamic' => true],
+            ['type' => 'tool-input-available', 'toolCallId' => 'srvtoolu_chart', 'toolName' => 'code_execution', 'input' => $input, 'providerExecuted' => true, 'dynamic' => true],
+            ['type' => 'tool-output-available', 'toolCallId' => 'srvtoolu_chart', 'output' => $output, 'providerExecuted' => true, 'dynamic' => true],
+        ], self::toolChunks($parts), 'as the AI SDK\'s Anthropic provider streams it: the bash call of code execution, its input typed');
+        self::assertSame('Here is the chart.', self::text($parts));
+
+        $answer = $this->read($parts[0]['messageMetadata']['message']);
+        self::assertSame(
+            [['type' => 'dynamic-tool', 'toolCallId' => 'srvtoolu_chart', 'toolName' => 'code_execution', 'state' => 'output-available', 'input' => $input, 'providerExecuted' => true, 'output' => $output]],
+            array_values(array_filter($answer['parts'], static fn (array $part): bool => 'dynamic-tool' === $part['type'])),
+            'the answer keeps the call beside the file it created',
+        );
+        self::assertSame(['step-start', 'dynamic-tool', 'text', 'file'], array_column($answer['parts'], 'type'), 'a created file still comes once the call to the model ends');
+    }
+
+    public function testCodeExecutionsTextIsCutInThePartsAndKeptWholeInTheTurnRecord(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('loudrun'))->read()));
+
+        $output = self::toolChunks($parts)[2]['output'];
+        self::assertSame(ChatStream::SERVER_OUTPUT_BYTES, \strlen($output['stdout']));
+        self::assertSame(str_repeat('é', ChatStream::SERVER_OUTPUT_BYTES / 2), $output['stdout'], 'cut between characters');
+        self::assertSame(['warning', true], [$output['stderr'], $output['truncated']]);
+        $answer = $this->read($parts[0]['messageMetadata']['message']);
+        self::assertSame($output, $answer['parts'][1]['output']);
+
+        $record = json_decode((string) self::em()->getConnection()->fetchOne('SELECT turn_record FROM conversation_message WHERE id = ?', [(int) basename($parts[0]['messageMetadata']['message'])]), true);
+        self::assertStringContainsString(str_repeat('é', 3000), $record[0]['content'], 'the model gets the whole output back');
+    }
+
+    public function testAFailedCodeExecutionEndsItsToolPartInError(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('failedrun'))->read()));
+
+        $error = '{"type":"bash_code_execution_tool_result_error","errorCode":"execution_time_exceeded"}';
+        self::assertSame(
+            ['type' => 'tool-output-error', 'toolCallId' => 'srvtoolu_failed', 'errorText' => $error, 'providerExecuted' => true, 'dynamic' => true],
+            self::toolChunks($parts)[2],
+        );
+        $answer = $this->read($parts[0]['messageMetadata']['message']);
+        self::assertSame(
+            ['type' => 'dynamic-tool', 'toolCallId' => 'srvtoolu_failed', 'toolName' => 'code_execution', 'state' => 'output-error', 'input' => ['type' => 'bash_code_execution', 'command' => 'python slow.py'], 'providerExecuted' => true, 'errorText' => $error],
+            $answer['parts'][1],
+        );
+        self::assertSame('complete', $answer['status'], 'the model goes on after its code failed');
+    }
+
     public function testATurnThatPausesGoesOnInTheContainerItStarted(): void
     {
         $parts = self::visible(SseReader::parts($this->reader($this->send('pausedchart'))->read()));
@@ -204,6 +264,16 @@ final class ChatFilesTest extends ChatServerTestCase
     private static function visible(array $parts): array
     {
         return array_values(array_filter($parts, static fn (array $part): bool => 'data-status' !== $part['type']));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $parts
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function toolChunks(array $parts): array
+    {
+        return array_values(array_filter($parts, static fn (array $part): bool => str_starts_with($part['type'], 'tool-')));
     }
 
     /** @param list<array<string, mixed>> $parts */

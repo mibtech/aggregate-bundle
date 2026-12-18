@@ -132,7 +132,7 @@ final class ScriptedAnthropic implements ClientInterface
             'files' => self::stream($body, [['text', self::blocksSent($messages)]]),
             'chart' => \in_array(['type' => 'code_execution_20260521', 'name' => 'code_execution'], $body['tools'] ?? [], true)
                 ? self::stream($body, [
-                    ['block', ['type' => 'server_tool_use', 'id' => 'srvtoolu_chart', 'name' => 'bash_code_execution', 'input' => ['command' => 'python chart.py']]],
+                    ['server', 'srvtoolu_chart', 'bash_code_execution', ['command' => 'python chart.py']],
                     ['block', ['type' => 'bash_code_execution_tool_result', 'tool_use_id' => 'srvtoolu_chart', 'content' => [
                         'type' => 'bash_code_execution_result', 'stdout' => '', 'stderr' => '', 'return_code' => 0,
                         'content' => [['type' => 'bash_code_execution_output', 'file_id' => self::CHART_FILE]],
@@ -140,6 +140,22 @@ final class ScriptedAnthropic implements ClientInterface
                     ['text', 'Here is the chart.'.('container_chart' === ($body['container'] ?? null) ? ' In container_chart.' : '')],
                 ], container: ['id' => 'container_chart', 'expires_at' => '2099-01-01T00:00:00Z'])
                 : self::stream($body, [['text', 'No code execution.']]),
+            'failedrun' => self::stream($body, [
+                ['server', 'srvtoolu_failed', 'bash_code_execution', ['command' => 'python slow.py']],
+                ['block', ['type' => 'bash_code_execution_tool_result', 'tool_use_id' => 'srvtoolu_failed', 'content' => ['type' => 'bash_code_execution_tool_result_error', 'error_code' => 'execution_time_exceeded']]],
+                ['text', 'It timed out.'],
+            ]),
+            // A run cut at the output limit, then a call to the client's tool.
+            'cutrun' => ChatStream::GO_ON === $last['content']
+                ? self::stream($body, [['tool', 'call_pick', 'pick_color', ['palette' => new \stdClass()]]], 'tool_use')
+                : self::stream($body, [['server', 'srvtoolu_cut', 'bash_code_execution', ['command' => 'python long.py']]], 'max_tokens'),
+            'loudrun' => self::stream($body, [
+                ['server', 'srvtoolu_loud', 'bash_code_execution', ['command' => 'python loud.py']],
+                ['block', ['type' => 'bash_code_execution_tool_result', 'tool_use_id' => 'srvtoolu_loud', 'content' => [
+                    'type' => 'bash_code_execution_result', 'stdout' => str_repeat('é', 3000), 'stderr' => 'warning', 'return_code' => 0, 'content' => [],
+                ]]],
+                ['text', 'Printed.'],
+            ]),
             'bigchart' => self::stream($body, [
                 ['block', ['type' => 'server_tool_use', 'id' => 'srvtoolu_big', 'name' => 'bash_code_execution', 'input' => ['command' => 'python big.py']]],
                 ['block', ['type' => 'bash_code_execution_tool_result', 'tool_use_id' => 'srvtoolu_big', 'content' => [
@@ -171,6 +187,14 @@ final class ScriptedAnthropic implements ClientInterface
                     ['text', 'Found.'],
                 ])
                 : self::stream($body, [['text', 'No web search.']]),
+            'fetch' => self::stream($body, [
+                ['block', ['type' => 'server_tool_use', 'id' => 'srvtoolu_fetch', 'name' => 'web_fetch', 'input' => ['url' => 'https://example.com/hours']]],
+                ['block', ['type' => 'web_fetch_tool_result', 'tool_use_id' => 'srvtoolu_fetch', 'content' => [
+                    'type' => 'web_fetch_result', 'url' => 'https://example.com/hours', 'retrieved_at' => '2026-12-18T10:00:00Z',
+                    'content' => ['type' => 'document', 'title' => 'Hours', 'source' => ['type' => 'text', 'media_type' => 'text/plain', 'data' => 'Open from 9 to 5.']],
+                ]]],
+                ['text', 'Fetched.'],
+            ]),
             'cleared' => self::stream($body, [['text', str_contains($raw, '"content":{"type":"web_search_tool_result_error","error_code":"unavailable"}') && !str_contains($raw, 'example.com/a') ? 'cleared' : 'kept']]),
             'paused' => self::stream($body, [['text', 'Searching. ']], 'pause_turn'),
             'slow' => self::stream($body, array_map(static fn (int $i): array => ['text', "w$i "], range(1, 40)), pauseMicroseconds: 100_000),
@@ -280,9 +304,9 @@ final class ScriptedAnthropic implements ClientInterface
     }
 
     /**
-     * @param array{model: string}                                                                                                                                              $body
-     * @param list<array{0: 'text'|'thinking', 1: string}|array{0: 'tool', 1: string, 2: string, 3: array<mixed>|object}|array{0: 'block'|'citation', 1: array<string, mixed>}> $items
-     * @param array{id: string, expires_at: string}|null                                                                                                                        $container
+     * @param array{model: string}                                                                                                                                                       $body
+     * @param list<array{0: 'text'|'thinking', 1: string}|array{0: 'tool'|'server', 1: string, 2: string, 3: array<mixed>|object}|array{0: 'block'|'citation', 1: array<string, mixed>}> $items
+     * @param array{id: string, expires_at: string}|null                                                                                                                                 $container
      */
     private static function stream(array $body, array $items, string $stopReason = 'end_turn', int $pauseMicroseconds = 0, ?string $error = null, int $inputTokens = 100, ?array $container = null): ResponseInterface
     {
@@ -295,6 +319,22 @@ final class ScriptedAnthropic implements ClientInterface
         foreach ($items as $item) {
             if ('citation' === $item[0]) {
                 $events[] = ['content_block_delta', ['index' => $index, 'delta' => ['type' => 'citations_delta', 'citation' => $item[1]]]];
+
+                continue;
+            }
+            if ('server' === $item[0]) {
+                // A server tool's call starts empty, its input following in deltas.
+                if (null !== $open) {
+                    $events = [...$events, ...self::blockStop($open, $index)];
+                }
+                $open = null;
+                $json = json_encode($item[3], \JSON_THROW_ON_ERROR);
+                $events[] = ['content_block_start', ['index' => ++$index, 'content_block' => ['type' => 'server_tool_use', 'id' => $item[1], 'name' => $item[2], 'input' => new \stdClass()]]];
+                $events[] = ['content_block_delta', ['index' => $index, 'delta' => ['type' => 'input_json_delta', 'partial_json' => '']]];
+                foreach (str_split($json, 8) as $chunk) {
+                    $events[] = ['content_block_delta', ['index' => $index, 'delta' => ['type' => 'input_json_delta', 'partial_json' => $chunk]]];
+                }
+                $events[] = ['content_block_stop', ['index' => $index]];
 
                 continue;
             }

@@ -175,7 +175,7 @@ class ConversationMessage
     #[ORM\Column(type: Types::JSON)]
     #[Groups([self::READ])]
     #[ApiProperty(
-        description: 'The message as an AI SDK UIMessage\'s parts. Each tool call of an answer is a `dynamic-tool` part; a proposed change is the `propose` call awaiting approval, shown with what became of it, read now. A file the person attached, or the model created, is a `file` part; a passage of an attached document the answer cites is a `source-document` part.',
+        description: 'The message as an AI SDK UIMessage\'s parts. Each tool call of an answer is a `dynamic-tool` part, with `providerExecuted` for a call of a server tool; a proposed change is the `propose` call awaiting approval, shown with what became of it, read now. A file the person attached, or the model created, is a `file` part; a passage of an attached document the answer cites is a `source-document` part.',
         schema: [
             'type' => 'array',
             'items' => [
@@ -196,6 +196,7 @@ class ConversationMessage
                     'input' => ['type' => 'object'],
                     'output' => new \ArrayObject(['description' => 'A read: its `resource` and `url`, the API call it made. A proposed change applied: `{applied: the record read back}`.']),
                     'errorText' => ['type' => 'string'],
+                    'providerExecuted' => ['type' => 'boolean', 'description' => 'A `dynamic-tool` part of one of Anthropic\'s server tools (`code_execution`, `web_search`, `web_fetch`): it ran at Anthropic, and the client sends no output for it.'],
                     'approval' => [
                         'type' => 'object',
                         'description' => 'A proposed change: `id` names it at apply; `descriptor` is the change as previewed.',
@@ -408,12 +409,12 @@ class ConversationMessage
         return ConversationMessageStatus::AwaitingClient === $this->status;
     }
 
-    /** @return list<array{toolCallId: string, toolName: string, input: array<string, mixed>}> */
+    /** @return list<array{toolCallId: string, toolName: string, input: array<string, mixed>}> the calls the client runs: a server tool's ran at Anthropic */
     public function pendingToolCalls(): array
     {
         return array_values(array_map(
             static fn (array $part): array => ['toolCallId' => (string) $part['toolCallId'], 'toolName' => (string) $part['toolName'], 'input' => (array) $part['input']],
-            array_filter(array_map(static fn (array $part): array => self::readPart($part, objects: false), $this->parts), static fn (array $part): bool => self::isPendingToolCall($part)),
+            array_filter(array_map(static fn (array $part): array => self::readPart($part, objects: false), $this->parts), static fn (array $part): bool => self::isPendingToolCall($part) && true !== ($part['providerExecuted'] ?? null)),
         ));
     }
 
