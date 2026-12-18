@@ -245,6 +245,21 @@ final class ChatTurnTest extends ChatServerTestCase
         self::assertSame(['dynamic-tool', 'output-available', ['colour' => 'teal']], [$tool['type'], $tool['state'], $tool['output']]);
     }
 
+    public function testALongClientToolDescriptionAndALargeOutputAreAccepted(): void
+    {
+        $tool = ['description' => str_repeat('d', 1500)] + self::PICK_COLOR;
+        $start = self::visible(SseReader::parts($this->reader($this->send('pick', clientTools: [$tool]))->read()))[0]['messageMetadata'];
+
+        $resumed = self::visible(SseReader::parts($this->reader($this->request('POST', '/conversation_messages', self::ANA, [
+            'conversation' => $start['conversation'],
+            'context' => ['locale' => 'en', 'timezone' => 'UTC'],
+            'clientTools' => [$tool],
+            'toolOutputs' => [['toolCallId' => 'call_pick', 'output' => ['colour' => str_repeat('t', 100 * 1024)]]],
+        ]))->read()));
+
+        self::assertSame(['status' => 'complete'], end($resumed)['messageMetadata']);
+    }
+
     public function testTheLocaleOfTheRequestReachesTheWorker(): void
     {
         $parts = self::visible(SseReader::parts($this->reader($this->send('filter lina@example.com', 'fr'))->read()));

@@ -16,5 +16,4 @@ conversation_message.client_tool.repeated: 'الأداة {name} مُعلنة م�
 conversation_message.client_tool.taken: '{name} هو اسم أداة من أدوات المحادثة.'
 conversation_message.client_tools.too_many: 'أدوات العميل كثيرة جدًا: {limit, number} على الأكثر.'
 conversation_message.client_tools.too_large: 'أدوات العميل كبيرة جدًا: {limit, number} بايت على الأكثر.'
-conversation_message.tool_output.too_large: 'نتيجة الأداة كبيرة جدًا: {limit, number} بايت على الأكثر.'
 conversation_message.tool_output.missing: 'أرسل نتيجة الأداة، أو errorText يوضح سبب عدم تنفيذها.'
