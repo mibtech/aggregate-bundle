@@ -19,7 +19,6 @@ final class ClientToolDeclaration
 
     #[Groups([ConversationMessage::CREATE])]
     #[Assert\NotBlank]
-    #[Assert\Length(max: 1024)]
     public ?string $description = null;
 
     /** @var array<string, mixed>|null */

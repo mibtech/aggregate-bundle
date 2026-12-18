@@ -10,8 +10,6 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
 
 final class ClientToolOutput
 {
-    public const int MAX_OUTPUT_BYTES = 16384;
-
     #[Groups([ConversationMessage::CREATE])]
     #[Assert\NotBlank]
     #[Assert\Length(max: 200)]
@@ -32,9 +30,6 @@ final class ClientToolOutput
     {
         if (null === $this->output && null === $this->errorText) {
             $context->buildViolation('conversation_message.tool_output.missing')->atPath('output')->addViolation();
-        }
-        if (\strlen((string) json_encode($this->output)) > self::MAX_OUTPUT_BYTES) {
-            $context->buildViolation('conversation_message.tool_output.too_large')->setParameter('limit', (string) self::MAX_OUTPUT_BYTES)->atPath('output')->addViolation();
         }
     }
 

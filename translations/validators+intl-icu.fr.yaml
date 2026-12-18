@@ -16,5 +16,4 @@ conversation_message.client_tool.repeated: 'L''outil {name} est déclaré deux f
 conversation_message.client_tool.taken: '{name} est le nom d''un outil du chat.'
 conversation_message.client_tools.too_many: 'Trop d''outils client : {limit, number} au plus.'
 conversation_message.client_tools.too_large: 'Les outils client sont trop grands : {limit, number} octets au plus.'
-conversation_message.tool_output.too_large: 'Le résultat de l''outil est trop grand : {limit, number} octets au plus.'
 conversation_message.tool_output.missing: 'Envoyez le résultat de l''outil, ou un errorText qui dit pourquoi il n''a pas été exécuté.'
