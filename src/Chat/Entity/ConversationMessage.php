@@ -409,12 +409,12 @@ class ConversationMessage
         return ConversationMessageStatus::AwaitingClient === $this->status;
     }
 
-    /** @return list<array{toolCallId: string, toolName: string, input: array<string, mixed>}> */
+    /** @return list<array{toolCallId: string, toolName: string, input: array<string, mixed>}> the calls the client runs: a server tool's ran at Anthropic */
     public function pendingToolCalls(): array
     {
         return array_values(array_map(
             static fn (array $part): array => ['toolCallId' => (string) $part['toolCallId'], 'toolName' => (string) $part['toolName'], 'input' => (array) $part['input']],
-            array_filter(array_map(static fn (array $part): array => self::readPart($part, objects: false), $this->parts), static fn (array $part): bool => self::isPendingToolCall($part)),
+            array_filter(array_map(static fn (array $part): array => self::readPart($part, objects: false), $this->parts), static fn (array $part): bool => self::isPendingToolCall($part) && true !== ($part['providerExecuted'] ?? null)),
         ));
     }
 

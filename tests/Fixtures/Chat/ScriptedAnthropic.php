@@ -145,6 +145,17 @@ final class ScriptedAnthropic implements ClientInterface
                 ['block', ['type' => 'bash_code_execution_tool_result', 'tool_use_id' => 'srvtoolu_failed', 'content' => ['type' => 'bash_code_execution_tool_result_error', 'error_code' => 'execution_time_exceeded']]],
                 ['text', 'It timed out.'],
             ]),
+            // A run cut at the output limit, then a call to the client's tool.
+            'cutrun' => ChatStream::GO_ON === $last['content']
+                ? self::stream($body, [['tool', 'call_pick', 'pick_color', ['palette' => new \stdClass()]]], 'tool_use')
+                : self::stream($body, [['server', 'srvtoolu_cut', 'bash_code_execution', ['command' => 'python long.py']]], 'max_tokens'),
+            'loudrun' => self::stream($body, [
+                ['server', 'srvtoolu_loud', 'bash_code_execution', ['command' => 'python loud.py']],
+                ['block', ['type' => 'bash_code_execution_tool_result', 'tool_use_id' => 'srvtoolu_loud', 'content' => [
+                    'type' => 'bash_code_execution_result', 'stdout' => str_repeat('é', 3000), 'stderr' => 'warning', 'return_code' => 0, 'content' => [],
+                ]]],
+                ['text', 'Printed.'],
+            ]),
             'bigchart' => self::stream($body, [
                 ['block', ['type' => 'server_tool_use', 'id' => 'srvtoolu_big', 'name' => 'bash_code_execution', 'input' => ['command' => 'python big.py']]],
                 ['block', ['type' => 'bash_code_execution_tool_result', 'tool_use_id' => 'srvtoolu_big', 'content' => [

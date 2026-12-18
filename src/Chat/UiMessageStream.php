@@ -243,6 +243,17 @@ final class UiMessageStream
             : ['type' => 'tool-output-available', 'toolCallId' => $output->toolCallId, 'output' => $output->output, 'dynamic' => true]);
     }
 
+    /** Ends each server tool's call still open: a call cut at the output limit never gets its result. */
+    public function endServerCalls(string $errorText): void
+    {
+        $this->endServerToolCall();
+        foreach ($this->parts as $part) {
+            if (ConversationMessage::isPendingToolCall($part) && true === ($part['providerExecuted'] ?? null)) {
+                $this->serverToolError((string) $part['toolCallId'], $errorText);
+            }
+        }
+    }
+
     /** Ends each call still open, so a client following the stream shows what is stored. */
     public function endOpenCalls(string $errorText): void
     {

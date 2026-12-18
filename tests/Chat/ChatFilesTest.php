@@ -3,6 +3,7 @@
 namespace Mibtech\FoundryBundle\Tests\Chat;
 
 use Doctrine\DBAL\Connection;
+use Mibtech\FoundryBundle\Chat\ChatStream;
 use Mibtech\FoundryBundle\Tests\Fixtures\Chat\ScriptedAnthropic;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\User;
 use Symfony\Contracts\HttpClient\ResponseInterface;
@@ -152,6 +153,21 @@ final class ChatFilesTest extends ChatServerTestCase
             'the answer keeps the call beside the file it created',
         );
         self::assertSame(['step-start', 'dynamic-tool', 'text', 'file'], array_column($answer['parts'], 'type'), 'a created file still comes once the call to the model ends');
+    }
+
+    public function testCodeExecutionsTextIsCutInThePartsAndKeptWholeInTheTurnRecord(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('loudrun'))->read()));
+
+        $output = self::toolChunks($parts)[2]['output'];
+        self::assertSame(ChatStream::SERVER_OUTPUT_BYTES, \strlen($output['stdout']));
+        self::assertSame(str_repeat('é', ChatStream::SERVER_OUTPUT_BYTES / 2), $output['stdout'], 'cut between characters');
+        self::assertSame(['warning', true], [$output['stderr'], $output['truncated']]);
+        $answer = $this->read($parts[0]['messageMetadata']['message']);
+        self::assertSame($output, $answer['parts'][1]['output']);
+
+        $record = json_decode((string) self::em()->getConnection()->fetchOne('SELECT turn_record FROM conversation_message WHERE id = ?', [(int) basename($parts[0]['messageMetadata']['message'])]), true);
+        self::assertStringContainsString(str_repeat('é', 3000), $record[0]['content'], 'the model gets the whole output back');
     }
 
     public function testAFailedCodeExecutionEndsItsToolPartInError(): void

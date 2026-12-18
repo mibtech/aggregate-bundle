@@ -245,6 +245,24 @@ final class ChatTurnTest extends ChatServerTestCase
         self::assertSame(['dynamic-tool', 'output-available', ['colour' => 'teal']], [$tool['type'], $tool['state'], $tool['output']]);
     }
 
+    public function testAServerToolCallCutAtTheOutputLimitFailsAndTheClientsCallStillResumes(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('cutrun', clientTools: [self::PICK_COLOR]))->read()));
+
+        self::assertContains(['type' => 'tool-output-error', 'toolCallId' => 'srvtoolu_cut', 'errorText' => 'Not finished: the answer ended first.', 'providerExecuted' => true, 'dynamic' => true], $parts);
+        self::assertSame(['status' => 'awaiting_client'], end($parts)['messageMetadata']);
+        $start = $parts[0]['messageMetadata'];
+        self::assertSame(['output-error', 'input-available'], array_column(self::tools($this->read($start['message'])['parts']), 'state'));
+
+        $resumed = self::visible(SseReader::parts($this->reader($this->request('POST', '/conversation_messages', self::ANA, [
+            'conversation' => $start['conversation'],
+            'context' => ['locale' => 'en', 'timezone' => 'UTC'],
+            'clientTools' => [self::PICK_COLOR],
+            'toolOutputs' => [['toolCallId' => 'call_pick', 'output' => ['colour' => 'teal']]],
+        ]))->read()));
+        self::assertSame(['status' => 'complete'], end($resumed)['messageMetadata'], 'only the client\'s own call awaits its output');
+    }
+
     public function testALongClientToolDescriptionAndALargeOutputAreAccepted(): void
     {
         $tool = ['description' => str_repeat('d', 1500)] + self::PICK_COLOR;

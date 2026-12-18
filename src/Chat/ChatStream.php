@@ -51,6 +51,9 @@ final readonly class ChatStream
         'text_editor_code_execution' => ['code_execution', 'text_editor_code_execution'],
     ];
 
+    /** A server tool's text shown in the parts; the turn record keeps all of it. */
+    public const int SERVER_OUTPUT_BYTES = 4096;
+
     public const string GO_ON = 'Your last reply was cut off at the output limit. Go on from exactly where it stopped, without repeating it; if you were writing a tool call, write it again, smaller.';
 
     public function __construct(
@@ -183,6 +186,8 @@ final readonly class ChatStream
                     throw new AnswerCut('max_tokens', 'The answer was cut at the output limit.');
                 }
                 $stalled = !$advanced;
+                // A server tool's call the cut ended never gets its result.
+                $stream->endServerCalls($this->translator->trans('tool_not_finished', [], 'chat', $turn->locale));
 
                 $partial = implode('', array_column(array_filter($content, static fn (array $block): bool => 'text' === $block['type']), 'text'));
                 if ('' !== trim($partial)) {
@@ -405,15 +410,35 @@ final readonly class ChatStream
                     ],
                 ],
             ],
-            'code_execution_tool_result' => [
+            'code_execution_tool_result' => self::capped([
                 'type' => $type,
                 ...('encrypted_code_execution_result' === $type ? ['encrypted_stdout' => $content['encrypted_stdout'] ?? null] : ['stdout' => $content['stdout'] ?? null]),
                 'stderr' => $content['stderr'] ?? null,
                 'return_code' => $content['return_code'] ?? null,
                 'content' => $content['content'] ?? [],
-            ],
-            default => $content,
+            ]),
+            default => \is_array($content) ? self::capped($content) : $content,
         });
+    }
+
+    /**
+     * Code execution's output with each text (stdout, stderr, a viewed file's `content`) cut to its
+     * first bytes, and `truncated` when one was cut: the parts show the run, the turn record keeps it.
+     *
+     * @param array<string, mixed> $output
+     *
+     * @return array<string, mixed>
+     */
+    private static function capped(array $output): array
+    {
+        foreach (['stdout', 'stderr', 'content'] as $field) {
+            if (\is_string($output[$field] ?? null) && \strlen($output[$field]) > self::SERVER_OUTPUT_BYTES) {
+                $output[$field] = mb_strcut($output[$field], 0, self::SERVER_OUTPUT_BYTES, 'UTF-8');
+                $output['truncated'] = true;
+            }
+        }
+
+        return $output;
     }
 
     /** The API refuses a container that has expired: the call then runs without it, in a new one. */
