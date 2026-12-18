@@ -133,11 +133,6 @@ class Conversation
     #[ORM\OrderBy(['id' => 'ASC'])]
     private Collection $messages;
 
-    /** @var Collection<int, ConversationFile> */
-    #[ORM\OneToMany(targetEntity: ConversationFile::class, mappedBy: 'conversation')]
-    #[ORM\OrderBy(['createdAt' => 'ASC'])]
-    private Collection $files;
-
     #[ORM\Column(nullable: true)]
     private ?string $containerId = null;
 
@@ -150,7 +145,6 @@ class Conversation
         $this->createdAt = $now;
         $this->updatedAt = $now;
         $this->messages = new ArrayCollection();
-        $this->files = new ArrayCollection();
     }
 
     public function getId(): ?int
@@ -360,17 +354,6 @@ class Conversation
     public function getMessages(): Collection
     {
         return $this->messages;
-    }
-
-    /** @return list<ConversationFile> */
-    public function getFiles(): array
-    {
-        return array_values($this->files->toArray());
-    }
-
-    public function attach(ConversationFile $file): void
-    {
-        $this->files->add($file);
     }
 
     /** The code-execution container the model last used, while it lives: the files it holds stay for the next call. */

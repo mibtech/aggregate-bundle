@@ -2,6 +2,7 @@
 
 namespace Mibtech\FoundryBundle\Chat\Scheduler;
 
+use Anthropic\Core\Exceptions\NotFoundException;
 use Mibtech\FoundryBundle\Chat\ChatSettings;
 use Mibtech\FoundryBundle\Chat\Claude;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationFileRepository;
@@ -28,15 +29,17 @@ final readonly class PurgeConversations
         $now = $this->clock->now();
         $deletedBefore = $now->modify(\sprintf('-%d days', $this->settings->purgeDays));
         $untouchedBefore = $now->modify(\sprintf('-%d days', $this->settings->retentionDays));
-        $anthropicFiles = $this->files->anthropicFileIdsOfPurgeable($deletedBefore, $untouchedBefore);
-        $purged = $this->conversations->purge($deletedBefore, $untouchedBefore);
-        foreach ($anthropicFiles as $fileId) {
+        $kept = [];
+        foreach ($this->files->anthropicFilesOfPurgeable($deletedBefore, $untouchedBefore) as $file) {
             try {
-                $this->claude->delete($fileId);
+                $this->claude->delete($file['anthropicFileId']);
+            } catch (NotFoundException) {
             } catch (\Throwable $failure) {
-                $this->logger->error('Chat file {file} of an erased conversation is still at Anthropic: {error}', ['file' => $fileId, 'error' => $failure->getMessage(), 'exception' => $failure]);
+                $kept[$file['conversation']] = $file['conversation'];
+                $this->logger->error('Chat file {file} could not be deleted at Anthropic; its conversation is erased on a later run: {error}', ['file' => $file['anthropicFileId'], 'error' => $failure->getMessage(), 'exception' => $failure]);
             }
         }
+        $purged = $this->conversations->purge($deletedBefore, $untouchedBefore, array_values($kept));
 
         $this->events->purge($now->modify('-1 day'));
 

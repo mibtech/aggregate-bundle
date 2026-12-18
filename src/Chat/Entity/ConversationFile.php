@@ -34,7 +34,7 @@ class ConversationFile
     #[ORM\Column(length: 32)]
     private string $id;
 
-    #[ORM\ManyToOne(inversedBy: 'files')]
+    #[ORM\ManyToOne]
     #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
     private Conversation $conversation;
 
@@ -106,11 +106,6 @@ class ConversationFile
     public function getAnthropicFileId(): ?string
     {
         return $this->anthropicFileId;
-    }
-
-    public function sentToAnthropicAs(string $fileId): void
-    {
-        $this->anthropicFileId = $fileId;
     }
 
     public function getCreatedAt(): \DateTimeImmutable

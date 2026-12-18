@@ -20,7 +20,6 @@ use Anthropic\Core\Exceptions\APIStatusException;
 use Doctrine\ORM\EntityManagerInterface;
 use Mibtech\FoundryBundle\Chat\Dto\ClientToolOutput;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
-use Mibtech\FoundryBundle\Chat\Entity\ConversationFile;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageStatus;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationRepository;
@@ -129,13 +128,13 @@ final readonly class ChatStream
                 $stream->toolCall($id, $name, $input);
             },
         );
-        $this->files->upload($turn->conversation);
+        $files = $this->files->upload($turn->conversation);
         $attached = [];
-        foreach ($turn->conversation->getFiles() as $file) {
-            $attached[(string) $file->getAnthropicFileId()] = $file;
+        foreach ($files as $file) {
+            $attached[(string) $file->anthropicFileId] = $file;
         }
         $system = $this->contextBuilder->system($turn->conversation);
-        $context = $this->contextBuilder->build($turn->conversation, $turn->answer);
+        $context = $this->contextBuilder->build($turn->conversation, $turn->answer, $files);
         $turnMessages = $this->priorOf($turn);
         $sinceCut = [\count($turnMessages), $stream->stepProgress()];
         $stalled = false;
@@ -303,7 +302,7 @@ final readonly class ChatStream
     }
 
     /**
-     * @param array<string, ConversationFile> $attached the conversation's files, by their id at Anthropic
+     * @param array<string, FileRef> $attached the conversation's files, by their id at Anthropic
      */
     private function forward(object $event, UiMessageStream $stream, StopSignal $stop, array $attached): void
     {
@@ -339,13 +338,14 @@ final readonly class ChatStream
     /** The API refuses a container that has expired: the call then runs without it, in a new one. */
     private static function isContainerGone(APIStatusException $failure): bool
     {
-        return \in_array($failure->status, [400, 404], true) && str_contains(strtolower((string) $failure->getAPIMessage()), 'container');
+        return \in_array($failure->status, [400, 404], true)
+            && (str_contains((string) $failure->getErrorCode(), 'container') || str_contains(strtolower((string) $failure->getAPIMessage()), 'container'));
     }
 
     /**
      * A citation of an attached document streams as the AI SDK's own Anthropic provider sends it.
      *
-     * @param array<string, ConversationFile> $attached
+     * @param array<string, FileRef> $attached
      */
     private static function cite(object $citation, UiMessageStream $stream, array $attached): void
     {
@@ -357,7 +357,7 @@ final readonly class ChatStream
         /** @var array<string, mixed> $wire */
         $wire = TurnRecord::wire($citation);
         unset($wire['file_id']);
-        $stream->sourceDocument($file->getMediaType(), $file->getFilename(), $wire);
+        $stream->sourceDocument($file->mediaType, $file->filename, $wire);
     }
 
     private function close(ChatTurn $turn, UiMessageStream $stream, AnswerOutcome $outcome): void

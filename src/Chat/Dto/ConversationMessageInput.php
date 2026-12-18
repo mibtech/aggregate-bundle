@@ -3,9 +3,9 @@
 namespace Mibtech\FoundryBundle\Chat\Dto;
 
 use ApiPlatform\Metadata\ApiProperty;
-use Mibtech\FoundryBundle\Chat\ChatFiles;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
+use Mibtech\FoundryBundle\Chat\Validator\ChatFileList;
 use Mibtech\FoundryBundle\Chat\Validator\ChatMessageLength;
 use Mibtech\FoundryBundle\Chat\Validator\ClientTools;
 use Symfony\Component\Serializer\Attribute\Groups;
@@ -39,8 +39,7 @@ final class ConversationMessageInput
     /** @var list<ChatFileInput> */
     #[ApiProperty(description: 'Files the person attaches to the message, as the AI SDK\'s file parts: images (JPEG, PNG, GIF, WebP) and PDF, and Excel and CSV while code execution is on. At most 5, of 10 MB each. Sent with text only.')]
     #[Groups([ConversationMessage::CREATE])]
-    #[Assert\Count(max: ChatFiles::MAX_FILES, maxMessage: 'conversation_message.files.too_many')]
-    #[Assert\Valid]
+    #[ChatFileList]
     public array $files = [];
 
     /** @var list<ClientToolDeclaration> */

@@ -63,22 +63,22 @@ final readonly class ChatFiles
 
     public static function cleanFilename(string $filename): string
     {
-        $name = trim((string) preg_replace('/[\x00-\x1F\x7F]/u', '', basename(str_replace('\\', '/', $filename))));
+        $name = trim((string) preg_replace('/[\p{Cc}\p{Cf}]/u', '', basename(str_replace('\\', '/', $filename))));
         $name = mb_strcut($name, 0, 255);
 
         return '' === $name || '.' === $name || '..' === $name ? 'file' : $name;
     }
 
     /** @return array<string, mixed>|null */
-    public static function block(ConversationFile $file, bool $codeExecution): ?array
+    public static function block(FileRef $file, bool $codeExecution): ?array
     {
-        $fileId = $file->getAnthropicFileId();
+        $fileId = $file->anthropicFileId;
 
         return match (true) {
             null === $fileId => null,
-            \in_array($file->getMediaType(), self::IMAGES, true) => ['type' => 'image', 'source' => ['type' => 'file', 'file_id' => $fileId]],
-            self::PDF === $file->getMediaType() => ['type' => 'document', 'source' => ['type' => 'file', 'file_id' => $fileId], 'title' => $file->getFilename(), 'citations' => ['enabled' => true]],
-            $codeExecution && \in_array($file->getMediaType(), self::SPREADSHEETS, true) => ['type' => 'container_upload', 'file_id' => $fileId],
+            \in_array($file->mediaType, self::IMAGES, true) => ['type' => 'image', 'source' => ['type' => 'file', 'file_id' => $fileId]],
+            self::PDF === $file->mediaType => ['type' => 'document', 'source' => ['type' => 'file', 'file_id' => $fileId], 'title' => $file->filename, 'citations' => ['enabled' => true]],
+            $codeExecution && \in_array($file->mediaType, self::SPREADSHEETS, true) => ['type' => 'container_upload', 'file_id' => $fileId],
             default => null,
         };
     }
@@ -89,10 +89,9 @@ final readonly class ChatFiles
         $now = $this->clock->now();
         $files = [];
         foreach ($inputs as $input) {
-            $content = (string) self::decodeDataUrl($input->url);
-            $filename = self::cleanFilename((string) $input->filename);
+            $content = (string) $input->content();
+            $filename = $input->cleanFilename();
             $file = new ConversationFile($conversation, $filename, self::typeOf($content, $filename), $content, null, $now);
-            $conversation->attach($file);
             $files[] = $file;
         }
 
@@ -105,13 +104,23 @@ final readonly class ChatFiles
         return ['type' => ConversationMessagePartType::File->value, 'mediaType' => $file->getMediaType(), 'filename' => $file->getFilename(), 'url' => (string) $this->iris->getIriFromResource($file)];
     }
 
-    public function upload(Conversation $conversation): void
+    /**
+     * Sends to Anthropic each file of the conversation not sent yet; only those are read with their content.
+     *
+     * @return list<FileRef>
+     */
+    public function upload(Conversation $conversation): array
     {
-        foreach ($conversation->getFiles() as $file) {
-            if (null === $file->getAnthropicFileId()) {
-                $this->files->rememberUpload($file, $this->claude->upload($file->getContent(), $file->getFilename(), $file->getMediaType()));
+        $refs = [];
+        foreach ($this->files->refsOf($conversation) as $file) {
+            if (null === $file->anthropicFileId) {
+                $file = $file->sentAs($this->claude->upload($this->files->contentOf($file), $file->filename, $file->mediaType));
+                $this->files->rememberUpload($file, (string) $file->anthropicFileId);
             }
+            $refs[] = $file;
         }
+
+        return $refs;
     }
 
     /**
@@ -143,6 +152,11 @@ final readonly class ChatFiles
             [$filename, $content] = $this->claude->download($fileId, self::MAX_BYTES);
         } catch (\Throwable $failure) {
             $this->logger->error('Chat file {file} that the model created was not kept: {error}', ['file' => $fileId, 'error' => $failure->getMessage(), 'exception' => $failure]);
+            try {
+                $this->claude->delete($fileId);
+            } catch (\Throwable $deleteFailure) {
+                $this->logger->error('Chat file {file} that the model created and was not kept is still at Anthropic: {error}', ['file' => $fileId, 'error' => $deleteFailure->getMessage(), 'exception' => $deleteFailure]);
+            }
 
             return null;
         }

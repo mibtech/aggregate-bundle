@@ -72,13 +72,15 @@ final readonly class ContextBuilder
     }
 
     /**
+     * @param list<FileRef> $files the conversation's files
+     *
      * @return list<array{role: string, content: mixed}>
      */
-    public function build(Conversation $conversation, ConversationMessage $answer): array
+    public function build(Conversation $conversation, ConversationMessage $answer, array $files = []): array
     {
-        $files = [];
-        foreach ($conversation->getFiles() as $file) {
-            $files[(string) $this->iris->getIriFromResource($file)] = $file;
+        $byUrl = [];
+        foreach ($files as $file) {
+            $byUrl[(string) $this->iris->getIriFromResource(ConversationFile::class, context: ['uri_variables' => ['id' => $file->id]])] = $file;
         }
         $messages = [];
         if (null !== $conversation->getSummary()) {
@@ -91,7 +93,7 @@ final readonly class ContextBuilder
             }
 
             if (ConversationMessageRole::User === $message->getRole()) {
-                $messages[] = ['role' => 'user', 'content' => $this->questionContent($message, $files)];
+                $messages[] = ['role' => 'user', 'content' => $this->questionContent($message, $byUrl)];
 
                 continue;
             }
@@ -115,7 +117,7 @@ final readonly class ContextBuilder
     }
 
     /**
-     * @param array<string, ConversationFile> $files the conversation's files, by their URL
+     * @param array<string, FileRef> $files the conversation's files, by their URL
      *
      * @return string|list<array<string, mixed>>
      */

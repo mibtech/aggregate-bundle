@@ -53,6 +53,28 @@ final class ChatFilesTest extends ChatServerTestCase
         self::assertMatchesRegularExpression('/^container_upload:file_up_\d$/', self::text($parts));
         $question = $this->read($parts[0]['messageMetadata']['userMessage']);
         self::assertSame('text/csv', $question['parts'][0]['mediaType'], 'a text file named .csv is a CSV');
+
+        $parts = self::visible(SseReader::parts($this->reader($this->send('files', files: [self::file('sales.xlsx', self::xlsx())]))->read()));
+        self::assertMatchesRegularExpression('/^container_upload:file_up_\d$/', self::text($parts));
+        $question = $this->read($parts[0]['messageMetadata']['userMessage']);
+        self::assertSame('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', $question['parts'][0]['mediaType']);
+    }
+
+    public function testMoreThanFiveFilesAreRefusedBeforeAnyIsRead(): void
+    {
+        $response = $this->send('files', files: array_fill(0, 6, ['filename' => 'a.png', 'url' => 'not a data URL']));
+
+        self::assertSame(422, $response->getStatusCode());
+        self::assertSame(['files'], array_column($response->toArray(false)['violations'], 'propertyPath'), 'only the count is reported');
+    }
+
+    public function testAFileTheModelCreatedThatIsNotKeptIsDeletedAtAnthropic(): void
+    {
+        @unlink(ScriptedAnthropic::deletedLog());
+        $parts = self::visible(SseReader::parts($this->reader($this->send('bigchart'))->read()));
+
+        self::assertSame([], array_values(array_filter($parts, static fn (array $part): bool => 'file' === $part['type'])), 'a file above 10 MB is not kept');
+        self::assertSame(ScriptedAnthropic::BIG_FILE."\n", (string) @file_get_contents(ScriptedAnthropic::deletedLog()));
     }
 
     public function testAFileOfAnotherKindOrNotADataUrlIsRefused(): void
@@ -150,6 +172,23 @@ final class ChatFilesTest extends ChatServerTestCase
     private static function file(string $filename, string $content): array
     {
         return ['filename' => $filename, 'url' => 'data:application/octet-stream;base64,'.base64_encode($content)];
+    }
+
+    private static function xlsx(): string
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'xlsx');
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::OVERWRITE);
+        $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+        $zip->addFromString('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+        $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sales" sheetId="1" r:id="rId1"/></sheets></workbook>');
+        $zip->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>');
+        $zip->addFromString('xl/worksheets/sheet1.xml', '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>North</t></is></c><c r="B1"><v>12</v></c></row></sheetData></worksheet>');
+        $zip->close();
+        $content = (string) file_get_contents($path);
+        unlink($path);
+
+        return $content;
     }
 
     private static function png(): string

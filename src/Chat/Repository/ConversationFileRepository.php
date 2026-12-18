@@ -5,7 +5,9 @@ namespace Mibtech\FoundryBundle\Chat\Repository;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\Persistence\ManagerRegistry;
+use Mibtech\FoundryBundle\Chat\Entity\Conversation;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationFile;
+use Mibtech\FoundryBundle\Chat\FileRef;
 
 /**
  * Written through DBAL and DQL updates: a worker writes them while a tool's sub-request may clear
@@ -42,30 +44,50 @@ class ConversationFileRepository extends ServiceEntityRepository
         $this->getEntityManager()->getConnection()->insert($metadata->getTableName(), $row, $types);
     }
 
-    public function rememberUpload(ConversationFile $file, string $anthropicFileId): void
+    /** @return list<FileRef> oldest first, without their content */
+    public function refsOf(Conversation $conversation): array
     {
-        $file->sentToAnthropicAs($anthropicFileId);
+        /* @var list<FileRef> */
+        return $this->getEntityManager()
+            ->createQuery(\sprintf('SELECT NEW %s(file.id, file.anthropicFileId, file.mediaType, file.filename) FROM %s file WHERE file.conversation = :conversation ORDER BY file.createdAt ASC, file.id ASC', FileRef::class, ConversationFile::class))
+            ->setParameter('conversation', $conversation)
+            ->getResult();
+    }
+
+    public function contentOf(FileRef $file): string
+    {
+        $metadata = $this->getClassMetadata();
+        $content = $this->getEntityManager()->getConnection()->fetchOne(
+            \sprintf('SELECT %s FROM %s WHERE %s = ?', $metadata->getColumnName('content'), $metadata->getTableName(), $metadata->getColumnName('id')),
+            [$file->id],
+        );
+
+        return \is_resource($content) ? (string) stream_get_contents($content) : (string) $content;
+    }
+
+    public function rememberUpload(FileRef $file, string $anthropicFileId): void
+    {
         $this->createQueryBuilder('file')
             ->update()
             ->set('file.anthropicFileId', ':anthropicFileId')
             ->where('file.id = :id')
             ->setParameter('anthropicFileId', $anthropicFileId)
-            ->setParameter('id', $file->getId())
+            ->setParameter('id', $file->id)
             ->getQuery()
             ->execute();
     }
 
-    /** @return list<string> */
-    public function anthropicFileIdsOfPurgeable(\DateTimeImmutable $deletedBefore, \DateTimeImmutable $untouchedBefore): array
+    /** @return list<array{conversation: int, anthropicFileId: string}> */
+    public function anthropicFilesOfPurgeable(\DateTimeImmutable $deletedBefore, \DateTimeImmutable $untouchedBefore): array
     {
-        return array_values(array_map(strval(...), $this->createQueryBuilder('file')
-            ->select('file.anthropicFileId')
+        return array_values(array_map(static fn (array $row): array => ['conversation' => (int) $row['conversationId'], 'anthropicFileId' => (string) $row['anthropicFileId']], $this->createQueryBuilder('file')
+            ->select('conversation.id AS conversationId', 'file.anthropicFileId')
             ->innerJoin('file.conversation', 'conversation')
             ->where('file.anthropicFileId IS NOT NULL')
             ->andWhere('conversation.deletedAt < :deletedBefore OR conversation.updatedAt < :untouchedBefore')
             ->setParameter('deletedBefore', $deletedBefore)
             ->setParameter('untouchedBefore', $untouchedBefore)
             ->getQuery()
-            ->getSingleColumnResult()));
+            ->getArrayResult()));
     }
 }

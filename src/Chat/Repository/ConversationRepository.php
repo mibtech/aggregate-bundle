@@ -40,15 +40,20 @@ class ConversationRepository extends ServiceEntityRepository
             ->execute();
     }
 
-    public function purge(\DateTimeImmutable $deletedBefore, \DateTimeImmutable $untouchedBefore): int
+    /**
+     * @param list<int> $kept conversations not erased this time
+     */
+    public function purge(\DateTimeImmutable $deletedBefore, \DateTimeImmutable $untouchedBefore, array $kept = []): int
     {
-        return (int) $this->createQueryBuilder('conversation')
+        $query = $this->createQueryBuilder('conversation')
             ->delete()
-            ->where('conversation.deletedAt < :deletedBefore')
-            ->orWhere('conversation.updatedAt < :untouchedBefore')
+            ->where('conversation.deletedAt < :deletedBefore OR conversation.updatedAt < :untouchedBefore')
             ->setParameter('deletedBefore', $deletedBefore)
-            ->setParameter('untouchedBefore', $untouchedBefore)
-            ->getQuery()
-            ->execute();
+            ->setParameter('untouchedBefore', $untouchedBefore);
+        if ([] !== $kept) {
+            $query->andWhere('conversation.id NOT IN (:kept)')->setParameter('kept', $kept);
+        }
+
+        return (int) $query->getQuery()->execute();
     }
 }

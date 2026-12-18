@@ -3,11 +3,13 @@
 namespace Mibtech\FoundryBundle\Tests\Chat;
 
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
+use Mibtech\FoundryBundle\Chat\Entity\ConversationFile;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationMessageEventRepository;
 use Mibtech\FoundryBundle\Chat\Scheduler\PurgeConversations;
 use Mibtech\FoundryBundle\Chat\Scheduler\ReapLostAnswers;
 use Mibtech\FoundryBundle\Tests\Api\FoundryApiTestCase;
+use Mibtech\FoundryBundle\Tests\Fixtures\Chat\ScriptedAnthropic;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\User;
 
 final class ChatMaintenanceTest extends FoundryApiTestCase
@@ -30,6 +32,19 @@ final class ChatMaintenanceTest extends FoundryApiTestCase
             [$recentlyDeleted->getId(), $kept->getId()],
             array_map(intval(...), self::em()->getConnection()->fetchFirstColumn('SELECT id FROM conversation ORDER BY id')),
         );
+    }
+
+    public function testThePurgeDeletesTheFilesAtAnthropicFirstAndKeepsAConversationWhoseFileCouldNotBeDeleted(): void
+    {
+        $user = new User('ana@example.com');
+        $old = (new \DateTimeImmutable())->modify('-181 days');
+        $gone = new Conversation($user, $old);
+        $stuck = new Conversation($user, $old);
+        self::persist($user, $gone, $stuck, new ConversationFile($gone, 'a.pdf', 'application/pdf', 'a', 'file_gone', $old), new ConversationFile($stuck, 'b.pdf', 'application/pdf', 'b', ScriptedAnthropic::STUCK_FILE, $old));
+
+        self::service(PurgeConversations::class)();
+
+        self::assertSame([$stuck->getId()], array_map(intval(...), self::em()->getConnection()->fetchFirstColumn('SELECT id FROM conversation')), 'a file the API no longer has counts as deleted; a failed deletion is tried again on the next run');
     }
 
     public function testAnAnswerWhoseWorkerStoppedBeatingIsDeclaredLost(): void

@@ -24,7 +24,7 @@ final class ChatFileValidator extends ConstraintValidator
             return;
         }
 
-        $content = ChatFiles::decodeDataUrl($value->url);
+        $content = $value->content();
         if (null === $content || '' === $content) {
             $this->context->buildViolation($constraint->unreadable)->atPath('url')->addViolation();
 
@@ -38,7 +38,7 @@ final class ChatFileValidator extends ConstraintValidator
 
             return;
         }
-        if (!ChatFiles::accepts(ChatFiles::typeOf($content, (string) $value->filename), $this->settings->codeExecution)) {
+        if (!ChatFiles::accepts(ChatFiles::typeOf($content, $value->cleanFilename()), $this->settings->codeExecution)) {
             $this->context->buildViolation($this->settings->codeExecution ? $constraint->type : $constraint->typeWithoutCodeExecution)->atPath('url')->addViolation();
         }
     }

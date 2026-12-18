@@ -32,6 +32,16 @@ final class ScriptedAnthropic implements ClientInterface
 
     public const string CHART_FILE = 'file_chart';
 
+    public const string BIG_FILE = 'file_big';
+
+    /** A file whose deletion fails; a deleted file the API no longer has is file_gone. */
+    public const string STUCK_FILE = 'file_stuck';
+
+    public static function deletedLog(): string
+    {
+        return sys_get_temp_dir().'/scripted-anthropic-deleted.log';
+    }
+
     private static int $busyCalls = 0;
 
     private static int $uploads = 0;
@@ -73,7 +83,10 @@ final class ScriptedAnthropic implements ClientInterface
 
         return match (true) {
             'POST' === $method => $json($metadata('file_up_'.++self::$uploads, 'upload', 'application/octet-stream', 1, false)),
-            'DELETE' === $method => $json(['id' => basename($path), 'type' => 'file_deleted']),
+            'DELETE' === $method && str_ends_with($path, self::STUCK_FILE) => new Response(500, ['Content-Type' => 'application/json'], json_encode(['type' => 'error', 'error' => ['type' => 'api_error', 'message' => 'Scripted failure.']], \JSON_THROW_ON_ERROR)),
+            'DELETE' === $method && str_ends_with($path, 'file_gone') => new Response(404, ['Content-Type' => 'application/json'], json_encode(['type' => 'error', 'error' => ['type' => 'not_found_error', 'message' => 'No such file.']], \JSON_THROW_ON_ERROR)),
+            'DELETE' === $method => false !== file_put_contents(self::deletedLog(), basename($path)."\n", \FILE_APPEND) ? $json(['id' => basename($path), 'type' => 'file_deleted']) : $json([]),
+            '/v1/files/'.self::BIG_FILE === $path => $json($metadata(self::BIG_FILE, 'huge.csv', 'text/csv', 11 * 1024 * 1024, true)),
             '/v1/files/'.self::CHART_FILE === $path => $json($metadata(self::CHART_FILE, 'chart.png', 'image/png', \strlen((string) base64_decode(self::CHART_PNG, true)), true)),
             '/v1/files/'.self::CHART_FILE.'/content' === $path => new Response(200, ['Content-Type' => 'application/octet-stream'], (string) base64_decode(self::CHART_PNG, true)),
             default => new Response(404, ['Content-Type' => 'application/json'], json_encode(['type' => 'error', 'error' => ['type' => 'not_found_error', 'message' => 'No such file.']], \JSON_THROW_ON_ERROR)),
@@ -127,6 +140,14 @@ final class ScriptedAnthropic implements ClientInterface
                     ['text', 'Here is the chart.'.('container_chart' === ($body['container'] ?? null) ? ' In container_chart.' : '')],
                 ], container: ['id' => 'container_chart', 'expires_at' => '2099-01-01T00:00:00Z'])
                 : self::stream($body, [['text', 'No code execution.']]),
+            'bigchart' => self::stream($body, [
+                ['block', ['type' => 'server_tool_use', 'id' => 'srvtoolu_big', 'name' => 'bash_code_execution', 'input' => ['command' => 'python big.py']]],
+                ['block', ['type' => 'bash_code_execution_tool_result', 'tool_use_id' => 'srvtoolu_big', 'content' => [
+                    'type' => 'bash_code_execution_result', 'stdout' => '', 'stderr' => '', 'return_code' => 0,
+                    'content' => [['type' => 'bash_code_execution_output', 'file_id' => self::BIG_FILE]],
+                ]]],
+                ['text', 'Too big.'],
+            ]),
             'pausedchart' => 'assistant' === $last['role']
                 ? self::stream($body, [['text', 'container_chart' === ($body['container'] ?? null) ? 'Went on in container_chart.' : 'Went on in a new container.']])
                 : self::stream($body, [['text', 'Running. ']], 'pause_turn', container: ['id' => 'container_chart', 'expires_at' => '2099-01-01T00:00:00Z']),
