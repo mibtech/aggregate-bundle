@@ -364,7 +364,8 @@ final readonly class ChatStream
 
     /**
      * A server tool's result, as the AI SDK's Anthropic provider maps it: a web result in its own
-     * names, code execution's result as the API wrote it. An error is the tool's error code; a
+     * names, code execution's result as the API wrote it. A page's encrypted content and a fetched
+     * page's text stay out: no client uses them, and the model gets them back from the turn record. An error is the tool's error code; a
      * command that ran and failed is a result, with its return code.
      *
      * @param array<string, mixed> $block
@@ -388,7 +389,6 @@ final readonly class ChatStream
                 'url' => $result['url'],
                 ...(null === ($result['title'] ?? null) ? [] : ['title' => $result['title']]),
                 'pageAge' => $result['page_age'] ?? null,
-                'encryptedContent' => $result['encrypted_content'],
                 'type' => $result['type'],
             ], \is_array($content) && array_is_list($content) ? $content : []),
             'web_fetch_tool_result' => [
@@ -402,7 +402,6 @@ final readonly class ChatStream
                     'source' => [
                         'type' => $content['content']['source']['type'] ?? null,
                         'mediaType' => $content['content']['source']['media_type'] ?? null,
-                        'data' => $content['content']['source']['data'] ?? null,
                     ],
                 ],
             ],

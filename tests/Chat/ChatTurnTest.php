@@ -309,8 +309,8 @@ final class ChatTurnTest extends ChatServerTestCase
         $parts = self::visible(SseReader::parts($this->reader($this->send('search opening hours'))->read()));
 
         $output = [
-            ['url' => 'https://example.com/a', 'title' => 'Page A', 'pageAge' => null, 'encryptedContent' => 'e1', 'type' => 'web_search_result'],
-            ['url' => 'https://example.com/b', 'title' => 'Page B', 'pageAge' => null, 'encryptedContent' => 'e2', 'type' => 'web_search_result'],
+            ['url' => 'https://example.com/a', 'title' => 'Page A', 'pageAge' => null, 'type' => 'web_search_result'],
+            ['url' => 'https://example.com/b', 'title' => 'Page B', 'pageAge' => null, 'type' => 'web_search_result'],
         ];
         self::assertSame([
             ['type' => 'tool-input-start', 'toolCallId' => 'srvtoolu_1', 'toolName' => 'web_search', 'providerExecuted' => true, 'dynamic' => true],
@@ -321,7 +321,24 @@ final class ChatTurnTest extends ChatServerTestCase
 
         $answer = $this->read($parts[0]['messageMetadata']['message']);
         self::assertSame(['step-start', 'dynamic-tool', 'source-url', 'source-url', 'text'], array_column($answer['parts'], 'type'));
-        self::assertSame(['type' => 'dynamic-tool', 'toolCallId' => 'srvtoolu_1', 'toolName' => 'web_search', 'state' => 'output-available', 'input' => ['query' => 'opening hours'], 'providerExecuted' => true, 'output' => $output], $answer['parts'][1]);
+        self::assertSame(['type' => 'dynamic-tool', 'toolCallId' => 'srvtoolu_1', 'toolName' => 'web_search', 'state' => 'output-available', 'input' => ['query' => 'opening hours'], 'providerExecuted' => true, 'output' => $output], $answer['parts'][1], 'no encryptedContent: no client uses it, and the model gets it back from the turn record');
+    }
+
+    public function testAWebFetchKeepsThePageItReadWithoutItsText(): void
+    {
+        $events = $this->reader($this->send('fetch'))->read();
+        $parts = self::visible(SseReader::parts($events));
+
+        self::assertSame([
+            'type' => 'web_fetch_result',
+            'url' => 'https://example.com/hours',
+            'retrievedAt' => '2026-12-18T10:00:00Z',
+            'content' => ['type' => 'document', 'title' => 'Hours', 'citations' => null, 'source' => ['type' => 'text', 'mediaType' => 'text/plain']],
+        ], self::toolChunks($parts)[2]['output']);
+        self::assertStringNotContainsString('Open from 9 to 5.', implode("\n", array_column($events, 'data')), 'the page\'s text is not streamed');
+        $answer = $this->read($parts[0]['messageMetadata']['message']);
+        self::assertSame(self::toolChunks($parts)[2]['output'], $answer['parts'][1]['output'], 'nor kept in the answer');
+        self::assertSame(['step-start', 'dynamic-tool', 'source-url', 'text'], array_column($answer['parts'], 'type'));
     }
 
     public function testAClearedWebSearchGoesBackAsAnErrorWithoutItsPages(): void

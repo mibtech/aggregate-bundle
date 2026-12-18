@@ -176,6 +176,14 @@ final class ScriptedAnthropic implements ClientInterface
                     ['text', 'Found.'],
                 ])
                 : self::stream($body, [['text', 'No web search.']]),
+            'fetch' => self::stream($body, [
+                ['block', ['type' => 'server_tool_use', 'id' => 'srvtoolu_fetch', 'name' => 'web_fetch', 'input' => ['url' => 'https://example.com/hours']]],
+                ['block', ['type' => 'web_fetch_tool_result', 'tool_use_id' => 'srvtoolu_fetch', 'content' => [
+                    'type' => 'web_fetch_result', 'url' => 'https://example.com/hours', 'retrieved_at' => '2026-12-18T10:00:00Z',
+                    'content' => ['type' => 'document', 'title' => 'Hours', 'source' => ['type' => 'text', 'media_type' => 'text/plain', 'data' => 'Open from 9 to 5.']],
+                ]]],
+                ['text', 'Fetched.'],
+            ]),
             'cleared' => self::stream($body, [['text', str_contains($raw, '"content":{"type":"web_search_tool_result_error","error_code":"unavailable"}') && !str_contains($raw, 'example.com/a') ? 'cleared' : 'kept']]),
             'paused' => self::stream($body, [['text', 'Searching. ']], 'pause_turn'),
             'slow' => self::stream($body, array_map(static fn (int $i): array => ['text', "w$i "], range(1, 40)), pauseMicroseconds: 100_000),
