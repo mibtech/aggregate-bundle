@@ -118,7 +118,7 @@ final readonly class Claude
     public function download(string $fileId, int $maxBytes): array
     {
         $metadata = $this->client->files->retrieveMetadata($fileId);
-        if (false === $metadata->downloadable) {
+        if (true !== $metadata->downloadable) {
             throw new \UnexpectedValueException('The file cannot be downloaded.');
         }
         if ($metadata->sizeBytes > $maxBytes) {

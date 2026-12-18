@@ -6,6 +6,7 @@ use Anthropic\Beta\Messages\BetaCitationCharLocation;
 use Anthropic\Beta\Messages\BetaCitationContentBlockLocation;
 use Anthropic\Beta\Messages\BetaCitationPageLocation;
 use Anthropic\Beta\Messages\BetaCitationsDelta;
+use Anthropic\Beta\Messages\BetaMessage;
 use Anthropic\Beta\Messages\BetaRawContentBlockDeltaEvent;
 use Anthropic\Beta\Messages\BetaRawContentBlockStartEvent;
 use Anthropic\Beta\Messages\BetaServerToolUseBlock;
@@ -15,6 +16,7 @@ use Anthropic\Beta\Messages\BetaToolUseBlock;
 use Anthropic\Beta\Messages\BetaWebFetchBlock;
 use Anthropic\Beta\Messages\BetaWebFetchToolResultBlock;
 use Anthropic\Beta\Messages\BetaWebSearchToolResultBlock;
+use Anthropic\Core\Exceptions\APIStatusException;
 use Doctrine\ORM\EntityManagerInterface;
 use Mibtech\FoundryBundle\Chat\Dto\ClientToolOutput;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
@@ -142,7 +144,17 @@ final readonly class ChatStream
 
         while (true) {
             $stream->startStep();
-            $message = $this->claude->stream($system, [...$context, ...$turnMessages], $toolbox->definitions(), $turn->conversation->getContainer($this->clock->now()), fn (object $event) => $this->forward($event, $stream, $stop, $attached));
+            $call = fn (?string $container): BetaMessage => $this->claude->stream($system, [...$context, ...$turnMessages], $toolbox->definitions(), $container, fn (object $event) => $this->forward($event, $stream, $stop, $attached));
+            $container = $turn->conversation->getContainer($this->clock->now());
+            try {
+                $message = $call($container);
+            } catch (APIStatusException $failure) {
+                if (null === $container || !self::isContainerGone($failure)) {
+                    throw $failure;
+                }
+                $this->conversations->rememberContainer($turn->conversation, null, null);
+                $message = $call(null);
+            }
             /** @var list<array<string, mixed>> $content */
             $content = TurnRecord::wire($message->content);
             if (null !== $message->container) {
@@ -322,6 +334,12 @@ final readonly class ChatStream
         if ($stop->requested()) {
             throw new ChatStopped();
         }
+    }
+
+    /** The API refuses a container that has expired: the call then runs without it, in a new one. */
+    private static function isContainerGone(APIStatusException $failure): bool
+    {
+        return \in_array($failure->status, [400, 404], true) && str_contains(strtolower((string) $failure->getAPIMessage()), 'container');
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace Mibtech\FoundryBundle\Tests\Chat;
 
+use Doctrine\DBAL\Connection;
 use Mibtech\FoundryBundle\Tests\Fixtures\Chat\ScriptedAnthropic;
 use Mibtech\FoundryBundle\Tests\Fixtures\Entity\User;
 use Symfony\Contracts\HttpClient\ResponseInterface;
@@ -102,6 +103,27 @@ final class ChatFilesTest extends ChatServerTestCase
 
         $again = self::visible(SseReader::parts($this->reader($this->send('chart', $parts[0]['messageMetadata']['conversation']))->read()));
         self::assertStringContainsString('In container_chart.', self::text($again), 'the next call runs in the container that holds the files');
+    }
+
+    public function testATurnThatPausesGoesOnInTheContainerItStarted(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('pausedchart'))->read()));
+
+        self::assertSame('Running. Went on in container_chart.', self::text($parts), 'without the container, the files made earlier in the turn would be lost');
+    }
+
+    public function testAnExpiredContainerIsDroppedAndTheCallRunsAgainInANewOne(): void
+    {
+        $first = self::visible(SseReader::parts($this->reader($this->send('hello'))->read()));
+        $conversation = $first[0]['messageMetadata']['conversation'];
+        $connection = self::getContainer()->get('doctrine.dbal.default_connection');
+        \assert($connection instanceof Connection);
+        $connection->executeStatement("UPDATE conversation SET container_id = 'container_gone', container_expires_at = '2099-01-01T00:00:00Z' WHERE id = ?", [(int) basename($conversation)]);
+
+        $parts = self::visible(SseReader::parts($this->reader($this->send('expired', $conversation))->read()));
+
+        self::assertSame('In a new container.', self::text($parts));
+        self::assertNull($connection->fetchOne('SELECT container_id FROM conversation WHERE id = ?', [(int) basename($conversation)]));
     }
 
     /**

@@ -25,7 +25,7 @@ class ConversationRepository extends ServiceEntityRepository
         }
     }
 
-    public function rememberContainer(Conversation $conversation, string $id, \DateTimeImmutable $expiresAt): void
+    public function rememberContainer(Conversation $conversation, ?string $id, ?\DateTimeImmutable $expiresAt): void
     {
         $conversation->useContainer($id, $expiresAt);
         $this->createQueryBuilder('conversation')

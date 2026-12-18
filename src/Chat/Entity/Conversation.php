@@ -379,7 +379,7 @@ class Conversation
         return null !== $this->containerExpiresAt && $this->containerExpiresAt > $now ? $this->containerId : null;
     }
 
-    public function useContainer(string $id, \DateTimeImmutable $expiresAt): void
+    public function useContainer(?string $id, ?\DateTimeImmutable $expiresAt): void
     {
         $this->containerId = $id;
         $this->containerExpiresAt = $expiresAt;

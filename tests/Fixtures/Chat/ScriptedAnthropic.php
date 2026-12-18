@@ -127,6 +127,12 @@ final class ScriptedAnthropic implements ClientInterface
                     ['text', 'Here is the chart.'.('container_chart' === ($body['container'] ?? null) ? ' In container_chart.' : '')],
                 ], container: ['id' => 'container_chart', 'expires_at' => '2099-01-01T00:00:00Z'])
                 : self::stream($body, [['text', 'No code execution.']]),
+            'pausedchart' => 'assistant' === $last['role']
+                ? self::stream($body, [['text', 'container_chart' === ($body['container'] ?? null) ? 'Went on in container_chart.' : 'Went on in a new container.']])
+                : self::stream($body, [['text', 'Running. ']], 'pause_turn', container: ['id' => 'container_chart', 'expires_at' => '2099-01-01T00:00:00Z']),
+            'expired' => 'container_gone' === ($body['container'] ?? null)
+                ? new Response(400, ['Content-Type' => 'application/json'], json_encode(['type' => 'error', 'error' => ['type' => 'invalid_request_error', 'message' => 'Container container_gone has expired.']], \JSON_THROW_ON_ERROR))
+                : self::stream($body, [['text', null === ($body['container'] ?? null) ? 'In a new container.' : 'In an old container.']]),
             'cite' => null === self::documentOf($messages)
                 ? self::stream($body, [['text', 'No document.']])
                 : self::stream($body, [
