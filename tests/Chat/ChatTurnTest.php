@@ -304,6 +304,26 @@ final class ChatTurnTest extends ChatServerTestCase
         self::assertSame($sources, array_values(array_filter($this->read($parts[0]['messageMetadata']['message'])['parts'], static fn (array $part): bool => 'source-url' === $part['type'])), 'the answer keeps its sources');
     }
 
+    public function testAWebSearchStreamsAndKeepsAProviderExecutedToolPartBesideItsSources(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('search opening hours'))->read()));
+
+        $output = [
+            ['url' => 'https://example.com/a', 'title' => 'Page A', 'pageAge' => null, 'encryptedContent' => 'e1', 'type' => 'web_search_result'],
+            ['url' => 'https://example.com/b', 'title' => 'Page B', 'pageAge' => null, 'encryptedContent' => 'e2', 'type' => 'web_search_result'],
+        ];
+        self::assertSame([
+            ['type' => 'tool-input-start', 'toolCallId' => 'srvtoolu_1', 'toolName' => 'web_search', 'providerExecuted' => true, 'dynamic' => true],
+            ['type' => 'tool-input-available', 'toolCallId' => 'srvtoolu_1', 'toolName' => 'web_search', 'input' => ['query' => 'opening hours'], 'providerExecuted' => true, 'dynamic' => true],
+            ['type' => 'tool-output-available', 'toolCallId' => 'srvtoolu_1', 'output' => $output, 'providerExecuted' => true, 'dynamic' => true],
+        ], self::toolChunks($parts));
+        self::assertSame(['tool-output-available', 'source-url', 'source-url'], array_column(\array_slice($parts, array_search('tool-output-available', array_column($parts, 'type'), true), 3), 'type'), 'the sources follow the result, as the AI SDK sends them');
+
+        $answer = $this->read($parts[0]['messageMetadata']['message']);
+        self::assertSame(['step-start', 'dynamic-tool', 'source-url', 'source-url', 'text'], array_column($answer['parts'], 'type'));
+        self::assertSame(['type' => 'dynamic-tool', 'toolCallId' => 'srvtoolu_1', 'toolName' => 'web_search', 'state' => 'output-available', 'input' => ['query' => 'opening hours'], 'providerExecuted' => true, 'output' => $output], $answer['parts'][1]);
+    }
+
     public function testAClearedWebSearchGoesBackAsAnErrorWithoutItsPages(): void
     {
         $answer = (int) basename(SseReader::parts($this->reader($this->send('search opening hours'))->read())[0]['messageMetadata']['message']);

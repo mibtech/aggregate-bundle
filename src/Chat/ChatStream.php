@@ -6,9 +6,11 @@ use Anthropic\Beta\Messages\BetaCitationCharLocation;
 use Anthropic\Beta\Messages\BetaCitationContentBlockLocation;
 use Anthropic\Beta\Messages\BetaCitationPageLocation;
 use Anthropic\Beta\Messages\BetaCitationsDelta;
+use Anthropic\Beta\Messages\BetaInputJSONDelta;
 use Anthropic\Beta\Messages\BetaMessage;
 use Anthropic\Beta\Messages\BetaRawContentBlockDeltaEvent;
 use Anthropic\Beta\Messages\BetaRawContentBlockStartEvent;
+use Anthropic\Beta\Messages\BetaRawContentBlockStopEvent;
 use Anthropic\Beta\Messages\BetaServerToolUseBlock;
 use Anthropic\Beta\Messages\BetaTextDelta;
 use Anthropic\Beta\Messages\BetaThinkingDelta;
@@ -36,6 +38,18 @@ final readonly class ChatStream
     public const int MAX_CONTINUATIONS = 3;
 
     public const int MAX_PAUSES = 5;
+
+    /**
+     * Anthropic's server tools, as the AI SDK's Anthropic provider names each call and types its
+     * input: code execution's bash and text editor calls are calls of `code_execution`.
+     */
+    private const array SERVER_TOOLS = [
+        'web_search' => ['web_search', null],
+        'web_fetch' => ['web_fetch', null],
+        'code_execution' => ['code_execution', 'programmatic-tool-call'],
+        'bash_code_execution' => ['code_execution', 'bash_code_execution'],
+        'text_editor_code_execution' => ['code_execution', 'text_editor_code_execution'],
+    ];
 
     public const string GO_ON = 'Your last reply was cut off at the output limit. Go on from exactly where it stopped, without repeating it; if you were writing a tool call, write it again, smaller.';
 
@@ -312,14 +326,27 @@ final readonly class ChatStream
                 $event->delta instanceof BetaThinkingDelta => $stream->reasoning($event->delta->thinking),
                 $event->delta instanceof BetaTextDelta => $stream->text($event->delta->text),
                 $event->delta instanceof BetaCitationsDelta => self::cite($event->delta->citation, $stream, $attached),
+                $event->delta instanceof BetaInputJSONDelta => $stream->serverToolInput($event->delta->partialJSON),
                 default => null,
             };
+        }
+        if ($event instanceof BetaRawContentBlockStopEvent) {
+            $stream->endServerToolCall();
         }
         if ($event instanceof BetaRawContentBlockStartEvent) {
             $block = $event->contentBlock;
             if ($block instanceof BetaToolUseBlock || $block instanceof BetaServerToolUseBlock) {
                 $stream->endOpenPart();
             }
+            /** @var array<string, mixed> $wire */
+            $wire = TurnRecord::wire($block);
+            if ($block instanceof BetaServerToolUseBlock && isset(self::SERVER_TOOLS[$block->name])) {
+                [$toolName, $inputType] = self::SERVER_TOOLS[$block->name];
+                // A web tool sends its input with the block; code execution sends it in deltas.
+                $input = \is_array($wire['input'] ?? null) ? UiMessageStream::encode($wire['input']) : '';
+                $stream->serverToolCall($block->id, $toolName, $input, $inputType);
+            }
+            self::serverToolResult($wire, $stream);
             if ($block instanceof BetaWebSearchToolResultBlock && \is_array($block->content)) {
                 foreach ($block->content as $result) {
                     $stream->source($result->url, $result->title);
@@ -333,6 +360,61 @@ final readonly class ChatStream
         if ($stop->requested()) {
             throw new ChatStopped();
         }
+    }
+
+    /**
+     * A server tool's result, as the AI SDK's Anthropic provider maps it: a web result in its own
+     * names, code execution's result as the API wrote it. An error is the tool's error code; a
+     * command that ran and failed is a result, with its return code.
+     *
+     * @param array<string, mixed> $block
+     */
+    private static function serverToolResult(array $block, UiMessageStream $stream): void
+    {
+        $content = $block['content'] ?? null;
+        if (!\is_string($block['tool_use_id'] ?? null) || !\in_array($block['type'], ['web_search_tool_result', 'web_fetch_tool_result', 'code_execution_tool_result', 'bash_code_execution_tool_result', 'text_editor_code_execution_tool_result'], true)) {
+            return;
+        }
+        $id = $block['tool_use_id'];
+        $type = \is_array($content) ? ($content['type'] ?? null) : null;
+        if (\is_string($type) && str_ends_with($type, '_tool_result_error')) {
+            $stream->serverToolError($id, (string) json_encode(['type' => $type, 'errorCode' => $content['error_code'] ?? null], \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE));
+
+            return;
+        }
+
+        $stream->serverToolOutput($id, match ($block['type']) {
+            'web_search_tool_result' => array_map(static fn (array $result): array => [
+                'url' => $result['url'],
+                ...(null === ($result['title'] ?? null) ? [] : ['title' => $result['title']]),
+                'pageAge' => $result['page_age'] ?? null,
+                'encryptedContent' => $result['encrypted_content'],
+                'type' => $result['type'],
+            ], \is_array($content) && array_is_list($content) ? $content : []),
+            'web_fetch_tool_result' => [
+                'type' => $type,
+                'url' => $content['url'] ?? null,
+                'retrievedAt' => $content['retrieved_at'] ?? null,
+                'content' => [
+                    'type' => $content['content']['type'] ?? null,
+                    'title' => $content['content']['title'] ?? null,
+                    'citations' => $content['content']['citations'] ?? null,
+                    'source' => [
+                        'type' => $content['content']['source']['type'] ?? null,
+                        'mediaType' => $content['content']['source']['media_type'] ?? null,
+                        'data' => $content['content']['source']['data'] ?? null,
+                    ],
+                ],
+            ],
+            'code_execution_tool_result' => [
+                'type' => $type,
+                ...('encrypted_code_execution_result' === $type ? ['encrypted_stdout' => $content['encrypted_stdout'] ?? null] : ['stdout' => $content['stdout'] ?? null]),
+                'stderr' => $content['stderr'] ?? null,
+                'return_code' => $content['return_code'] ?? null,
+                'content' => $content['content'] ?? [],
+            ],
+            default => $content,
+        });
     }
 
     /** The API refuses a container that has expired: the call then runs without it, in a new one. */

@@ -29,6 +29,9 @@ final class UiMessageStream
     /** @var list<array<string, mixed>> */
     private array $heldSources = [];
 
+    /** @var array{toolCallId: string, toolName: string, input: string, inputType: ?string}|null */
+    private ?array $openServerCall = null;
+
     /**
      * @param \Closure(ServerEvent): mixed $send
      * @param list<array<string, mixed>>   $parts the stored parts of the answer it continues
@@ -167,6 +170,53 @@ final class UiMessageStream
         $this->part(['type' => 'tool-input-available', 'toolCallId' => $toolCallId, 'toolName' => $toolName, 'input' => $input, 'dynamic' => true]);
     }
 
+    /**
+     * A call of one of Anthropic's server tools, as the AI SDK's own Anthropic provider streams it:
+     * its input comes whole with the block or in deltas, and goes out when the block ends, its
+     * `type` first when the provider adds one.
+     */
+    public function serverToolCall(string $toolCallId, string $toolName, string $input, ?string $inputType): void
+    {
+        $this->endOpenPart();
+        $this->kept = true;
+        $this->part(['type' => 'tool-input-start', 'toolCallId' => $toolCallId, 'toolName' => $toolName, 'providerExecuted' => true, 'dynamic' => true]);
+        $this->openServerCall = ['toolCallId' => $toolCallId, 'toolName' => $toolName, 'input' => $input, 'inputType' => $inputType];
+    }
+
+    public function serverToolInput(string $delta): void
+    {
+        if (null !== $this->openServerCall) {
+            $this->openServerCall['input'] .= $delta;
+        }
+    }
+
+    public function endServerToolCall(): void
+    {
+        if (null === $this->openServerCall) {
+            return;
+        }
+        ['toolCallId' => $toolCallId, 'toolName' => $toolName, 'input' => $input, 'inputType' => $inputType] = $this->openServerCall;
+        $this->openServerCall = null;
+        $decoded = json_decode('' === $input ? '{}' : $input);
+        $decoded = $decoded instanceof \stdClass ? $decoded : new \stdClass();
+        if (null !== $inputType && !isset($decoded->type)) {
+            $decoded = (object) ['type' => $inputType, ...get_object_vars($decoded)];
+        }
+        $this->part(['type' => 'tool-input-available', 'toolCallId' => $toolCallId, 'toolName' => $toolName, 'input' => $decoded, 'providerExecuted' => true, 'dynamic' => true]);
+    }
+
+    public function serverToolOutput(string $toolCallId, mixed $output): void
+    {
+        $this->kept = true;
+        $this->part(['type' => 'tool-output-available', 'toolCallId' => $toolCallId, 'output' => $output, 'providerExecuted' => true, 'dynamic' => true]);
+    }
+
+    public function serverToolError(string $toolCallId, string $errorText): void
+    {
+        $this->kept = true;
+        $this->part(['type' => 'tool-output-error', 'toolCallId' => $toolCallId, 'errorText' => $errorText, 'providerExecuted' => true, 'dynamic' => true]);
+    }
+
     public function toolOutput(string $toolCallId, mixed $output): void
     {
         $this->kept = true;
@@ -196,6 +246,7 @@ final class UiMessageStream
     /** Ends each call still open, so a client following the stream shows what is stored. */
     public function endOpenCalls(string $errorText): void
     {
+        $this->endServerToolCall();
         foreach (array_filter($this->parts, ConversationMessage::isPendingToolCall(...)) as $part) {
             $this->toolError((string) $part['toolCallId'], $errorText);
         }
@@ -320,7 +371,7 @@ final class UiMessageStream
             'source-url' => $this->parts[] = ['type' => ConversationMessagePartType::SourceUrl->value, ...array_intersect_key($part, ['sourceId' => true, 'url' => true, 'title' => true])],
             'source-document' => $this->parts[] = ['type' => ConversationMessagePartType::SourceDocument->value, ...array_intersect_key($part, ['sourceId' => true, 'mediaType' => true, 'title' => true, 'filename' => true, 'providerMetadata' => true])],
             'file' => $this->parts[] = ['type' => ConversationMessagePartType::File->value, ...array_intersect_key($part, ['mediaType' => true, 'filename' => true, 'url' => true])],
-            'tool-input-available' => $this->parts[] = ['type' => ConversationMessagePartType::DynamicTool->value, 'toolCallId' => $part['toolCallId'], 'toolName' => $part['toolName'], 'state' => ConversationMessage::TOOL_AWAITING, 'input' => $part['input']],
+            'tool-input-available' => $this->parts[] = ['type' => ConversationMessagePartType::DynamicTool->value, 'toolCallId' => $part['toolCallId'], 'toolName' => $part['toolName'], 'state' => ConversationMessage::TOOL_AWAITING, 'input' => $part['input'], ...array_intersect_key($part, ['providerExecuted' => true])],
             'tool-output-available', 'tool-output-error' => $this->settle($part['toolCallId'], $part['output'] ?? null, $part['errorText'] ?? null),
             'tool-approval-request' => $this->settle($part['toolCallId'], approval: ['id' => $part['approvalId'], 'descriptor' => $part['approvalDescriptor']]),
             default => null,
