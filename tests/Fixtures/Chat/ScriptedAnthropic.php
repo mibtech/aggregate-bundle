@@ -27,10 +27,21 @@ final class ScriptedAnthropic implements ClientInterface
         ['type' => 'web_fetch_20260209', 'name' => 'web_fetch', 'max_uses' => 5, 'url_sources' => ['client_tool_results' => ['type' => 'none']]],
     ];
 
+    /** A one-pixel PNG, as a file the model's code creates. */
+    public const string CHART_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+    public const string CHART_FILE = 'file_chart';
+
     private static int $busyCalls = 0;
+
+    private static int $uploads = 0;
 
     public function sendRequest(RequestInterface $request): ResponseInterface
     {
+        $path = $request->getUri()->getPath();
+        if (str_starts_with($path, '/v1/files')) {
+            return self::files($request->getMethod(), $path);
+        }
         $raw = (string) $request->getBody();
         /** @var array{model: string, system?: string, messages: list<array{role: string, content: mixed}>, thinking?: array<string, mixed>, tools?: list<array<string, mixed>>, output_config?: array{effort?: string}, stream?: bool} $body */
         $body = json_decode($raw, true, flags: \JSON_THROW_ON_ERROR);
@@ -50,6 +61,23 @@ final class ScriptedAnthropic implements ClientInterface
         }
 
         return self::answer($body, $raw);
+    }
+
+    /** Anthropic's Files API: an upload gets a new id; the model's chart can be read back. */
+    private static function files(string $method, string $path): ResponseInterface
+    {
+        $json = static fn (array $body): ResponseInterface => new Response(200, ['Content-Type' => 'application/json'], json_encode($body, \JSON_THROW_ON_ERROR));
+        $metadata = static fn (string $id, string $filename, string $mimeType, int $size, bool $downloadable): array => [
+            'id' => $id, 'type' => 'file', 'filename' => $filename, 'mime_type' => $mimeType, 'size_bytes' => $size, 'created_at' => '2026-12-18T10:00:00Z', 'downloadable' => $downloadable,
+        ];
+
+        return match (true) {
+            'POST' === $method => $json($metadata('file_up_'.++self::$uploads, 'upload', 'application/octet-stream', 1, false)),
+            'DELETE' === $method => $json(['id' => basename($path), 'type' => 'file_deleted']),
+            '/v1/files/'.self::CHART_FILE === $path => $json($metadata(self::CHART_FILE, 'chart.png', 'image/png', \strlen((string) base64_decode(self::CHART_PNG, true)), true)),
+            '/v1/files/'.self::CHART_FILE.'/content' === $path => new Response(200, ['Content-Type' => 'application/octet-stream'], (string) base64_decode(self::CHART_PNG, true)),
+            default => new Response(404, ['Content-Type' => 'application/json'], json_encode(['type' => 'error', 'error' => ['type' => 'not_found_error', 'message' => 'No such file.']], \JSON_THROW_ON_ERROR)),
+        };
     }
 
     /** @param array{model: string, system?: string, messages: list<array{role: string, content: mixed}>, thinking?: array<string, mixed>, tools?: list<array<string, mixed>>} $body */
@@ -88,7 +116,25 @@ final class ScriptedAnthropic implements ClientInterface
             'pick' => self::stream($body, [['tool', 'call_pick', 'pick_color', ['palette' => new \stdClass()]]], 'tool_use'),
             'signed' => self::stream($body, [['thinking', 'Listing.'], ['tool', 'call_signed', 'query_collection', ['resource' => 'contacts', 'params' => new \stdClass()]]], 'tool_use'),
             'replayed' => self::stream($body, [['text', self::sentBackUnchanged($raw) ? 'kept' : 'lost']]),
-            'search' => self::WEB_TOOLS === \array_slice($body['tools'] ?? [], -2)
+            'files' => self::stream($body, [['text', self::blocksSent($messages)]]),
+            'chart' => \in_array(['type' => 'code_execution_20260521', 'name' => 'code_execution'], $body['tools'] ?? [], true)
+                ? self::stream($body, [
+                    ['block', ['type' => 'server_tool_use', 'id' => 'srvtoolu_chart', 'name' => 'bash_code_execution', 'input' => ['command' => 'python chart.py']]],
+                    ['block', ['type' => 'bash_code_execution_tool_result', 'tool_use_id' => 'srvtoolu_chart', 'content' => [
+                        'type' => 'bash_code_execution_result', 'stdout' => '', 'stderr' => '', 'return_code' => 0,
+                        'content' => [['type' => 'bash_code_execution_output', 'file_id' => self::CHART_FILE]],
+                    ]]],
+                    ['text', 'Here is the chart.'.('container_chart' === ($body['container'] ?? null) ? ' In container_chart.' : '')],
+                ], container: ['id' => 'container_chart', 'expires_at' => '2099-01-01T00:00:00Z'])
+                : self::stream($body, [['text', 'No code execution.']]),
+            'cite' => null === self::documentOf($messages)
+                ? self::stream($body, [['text', 'No document.']])
+                : self::stream($body, [
+                    ['text', 'The total is 42.'],
+                    ['citation', ['type' => 'page_location', 'cited_text' => 'Total: 42', 'document_index' => 0, 'document_title' => 'report.pdf', 'start_page_number' => 2, 'end_page_number' => 3, 'file_id' => self::documentOf($messages)]],
+                    ['text', ' Done.'],
+                ]),
+            'search' => self::WEB_TOOLS === array_values(array_filter($body['tools'] ?? [], static fn (array $tool): bool => str_starts_with((string) ($tool['type'] ?? ''), 'web_')))
                 ? self::stream($body, [
                     ['block', ['type' => 'server_tool_use', 'id' => 'srvtoolu_1', 'name' => 'web_search', 'input' => ['query' => $argument]]],
                     ['block', ['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => [
@@ -123,6 +169,40 @@ final class ScriptedAnthropic implements ClientInterface
         return $signed && $emptyInput;
     }
 
+    /**
+     * Each file block of the questions sent, in order: a later turn shows the earlier files went back.
+     *
+     * @param list<array{role: string, content: mixed}> $messages
+     */
+    private static function blocksSent(array $messages): string
+    {
+        $blocks = [];
+        foreach ($messages as $message) {
+            foreach ('user' === $message['role'] && \is_array($message['content']) ? $message['content'] : [] as $block) {
+                $fileId = $block['source']['file_id'] ?? $block['file_id'] ?? null;
+                if (\is_string($fileId)) {
+                    $blocks[] = $block['type'].':'.$fileId.(true === ($block['citations']['enabled'] ?? null) ? ':cited' : '');
+                }
+            }
+        }
+
+        return implode(',', $blocks);
+    }
+
+    /** @param list<array{role: string, content: mixed}> $messages */
+    private static function documentOf(array $messages): ?string
+    {
+        foreach ($messages as $message) {
+            foreach ('user' === $message['role'] && \is_array($message['content']) ? $message['content'] : [] as $block) {
+                if ('document' === ($block['type'] ?? null)) {
+                    return $block['source']['file_id'];
+                }
+            }
+        }
+
+        return null;
+    }
+
     /** @param list<mixed> $content */
     private static function toolResultOf(array $content): ?string
     {
@@ -149,8 +229,9 @@ final class ScriptedAnthropic implements ClientInterface
     private static function scenarioOf(array $messages): array
     {
         foreach (array_reverse($messages) as $message) {
-            if ('user' === $message['role'] && \is_string($message['content']) && ChatStream::GO_ON !== $message['content']) {
-                $lines = explode("\n", $message['content']);
+            $text = \is_array($message['content']) ? self::questionText($message['content']) : $message['content'];
+            if ('user' === $message['role'] && \is_string($text) && ChatStream::GO_ON !== $text) {
+                $lines = explode("\n", $text);
 
                 return explode(' ', (string) end($lines), 2);
             }
@@ -160,10 +241,23 @@ final class ScriptedAnthropic implements ClientInterface
     }
 
     /**
-     * @param array{model: string}                                                                                                                                   $body
-     * @param list<array{0: 'text'|'thinking', 1: string}|array{0: 'tool', 1: string, 2: string, 3: array<mixed>|object}|array{0: 'block', 1: array<string, mixed>}> $items
+     * The text of a question sent with files; null for tool results.
+     *
+     * @param list<mixed> $content
      */
-    private static function stream(array $body, array $items, string $stopReason = 'end_turn', int $pauseMicroseconds = 0, ?string $error = null, int $inputTokens = 100): ResponseInterface
+    private static function questionText(array $content): ?string
+    {
+        $last = end($content);
+
+        return \is_array($last) && 'text' === ($last['type'] ?? null) && 1 < \count($content) ? (string) $last['text'] : null;
+    }
+
+    /**
+     * @param array{model: string}                                                                                                                                              $body
+     * @param list<array{0: 'text'|'thinking', 1: string}|array{0: 'tool', 1: string, 2: string, 3: array<mixed>|object}|array{0: 'block'|'citation', 1: array<string, mixed>}> $items
+     * @param array{id: string, expires_at: string}|null                                                                                                                        $container
+     */
+    private static function stream(array $body, array $items, string $stopReason = 'end_turn', int $pauseMicroseconds = 0, ?string $error = null, int $inputTokens = 100, ?array $container = null): ResponseInterface
     {
         $events = [['message_start', ['message' => [
             'id' => 'msg_scripted', 'type' => 'message', 'role' => 'assistant', 'model' => $body['model'], 'content' => [],
@@ -172,6 +266,11 @@ final class ScriptedAnthropic implements ClientInterface
         $index = -1;
         $open = null;
         foreach ($items as $item) {
+            if ('citation' === $item[0]) {
+                $events[] = ['content_block_delta', ['index' => $index, 'delta' => ['type' => 'citations_delta', 'citation' => $item[1]]]];
+
+                continue;
+            }
             if ('block' === $item[0]) {
                 if (null !== $open) {
                     $events = [...$events, ...self::blockStop($open, $index)];
@@ -205,7 +304,7 @@ final class ScriptedAnthropic implements ClientInterface
             if (null !== $open) {
                 $events = [...$events, ...self::blockStop($open, $index)];
             }
-            $events[] = ['message_delta', ['delta' => ['stop_reason' => $stopReason, 'stop_sequence' => null], 'usage' => ['output_tokens' => 10]]];
+            $events[] = ['message_delta', ['delta' => ['stop_reason' => $stopReason, 'stop_sequence' => null, 'container' => $container], 'usage' => ['output_tokens' => 10]]];
             $events[] = ['message_stop', []];
         }
 

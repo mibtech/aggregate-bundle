@@ -1,0 +1,165 @@
+<?php
+
+namespace Mibtech\FoundryBundle\Tests\Chat;
+
+use Mibtech\FoundryBundle\Tests\Fixtures\Chat\ScriptedAnthropic;
+use Mibtech\FoundryBundle\Tests\Fixtures\Entity\User;
+use Symfony\Contracts\HttpClient\ResponseInterface;
+
+final class ChatFilesTest extends ChatServerTestCase
+{
+    private const string ANA = 'ana@example.com';
+
+    private const string BOB = 'bob@example.com';
+
+    private const string PDF = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF";
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        self::persist(new User(self::ANA, ['ROLE_USER'], 'Ana Benali'), new User(self::BOB, ['ROLE_USER'], 'Bob'));
+    }
+
+    public function testAnAttachedPdfAndImageGoToTheModelAsFilesAndGoBackWithTheirQuestionOnLaterTurns(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('files', files: [self::file('report.pdf', self::PDF), self::file('photo.png', self::png())]))->read()));
+        $start = $parts[0]['messageMetadata'];
+
+        self::assertMatchesRegularExpression('/^document:file_up_\d:cited,image:file_up_\d$/', self::text($parts), 'a PDF is a document whose passages can be cited, an image an image, both by their file at Anthropic');
+        $question = $this->read($start['userMessage']);
+        [$pdf, $image, $text] = $question['parts'];
+        self::assertSame(['type' => 'file', 'mediaType' => 'application/pdf', 'filename' => 'report.pdf'], array_diff_key($pdf, ['url' => true]));
+        self::assertSame(['type' => 'file', 'mediaType' => 'image/png', 'filename' => 'photo.png'], array_diff_key($image, ['url' => true]));
+        self::assertSame(['type' => 'text', 'text' => 'files'], $text);
+        self::assertMatchesRegularExpression('#^/conversation_files/[0-9a-f]{32}$#', $pdf['url']);
+
+        $download = $this->request('GET', $pdf['url'], self::ANA, headers: ['Accept' => '*/*']);
+        self::assertSame(200, $download->getStatusCode());
+        self::assertSame(self::PDF, $download->getContent());
+        self::assertSame('application/pdf', $download->getHeaders()['content-type'][0]);
+        self::assertSame('attachment; filename=report.pdf', $download->getHeaders()['content-disposition'][0]);
+        self::assertSame('nosniff', $download->getHeaders()['x-content-type-options'][0]);
+        self::assertSame(404, $this->request('GET', $pdf['url'], self::BOB, headers: ['Accept' => '*/*'])->getStatusCode(), 'another person\'s file is not found');
+
+        $later = self::visible(SseReader::parts($this->reader($this->send('files', $start['conversation']))->read()));
+        self::assertSame(self::text($parts), self::text($later), 'the files go back to the model with their question, as they were sent');
+    }
+
+    public function testASpreadsheetGoesIntoTheCodeExecutionContainer(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('files', files: [self::file('sales.csv', "region,amount\nNorth,12\nSouth,30\n")]))->read()));
+
+        self::assertMatchesRegularExpression('/^container_upload:file_up_\d$/', self::text($parts));
+        $question = $this->read($parts[0]['messageMetadata']['userMessage']);
+        self::assertSame('text/csv', $question['parts'][0]['mediaType'], 'a text file named .csv is a CSV');
+    }
+
+    public function testAFileOfAnotherKindOrNotADataUrlIsRefused(): void
+    {
+        $response = $this->send('files', files: [self::file('page.pdf', '<html><script>alert(1)</script></html>'), ['filename' => 'a.png', 'url' => 'https://example.com/a.png']]);
+
+        self::assertSame(422, $response->getStatusCode());
+        self::assertSame(['files[0].url', 'files[1].url'], array_column($response->toArray(false)['violations'], 'propertyPath'), 'the type is read from the content, not from the name or the URL');
+    }
+
+    public function testAnAnswerCitingAnAttachedDocumentStreamsAndKeepsTheCitationAsASourceDocument(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('cite', files: [self::file('report.pdf', self::PDF)]))->read()));
+        $source = [
+            'type' => 'source-document',
+            'sourceId' => 'd0',
+            'mediaType' => 'application/pdf',
+            'title' => 'report.pdf',
+            'filename' => 'report.pdf',
+            'providerMetadata' => ['anthropic' => ['type' => 'page_location', 'cited_text' => 'Total: 42', 'document_index' => 0, 'document_title' => 'report.pdf', 'end_page_number' => 3, 'start_page_number' => 2]],
+        ];
+
+        $types = array_column($parts, 'type');
+        self::assertSame(['text-start', 'text-delta', 'text-delta', 'text-end', 'source-document'], \array_slice($types, 2, 5), 'the source follows the text that cites it');
+        self::assertSame(self::withSortedMetadata($source), self::withSortedMetadata($parts[6]));
+        self::assertSame('The total is 42. Done.', self::text($parts));
+
+        $answer = $this->read($parts[0]['messageMetadata']['message']);
+        self::assertSame([['type' => 'step-start'], ['type' => 'text', 'text' => 'The total is 42. Done.', 'state' => 'done'], self::withSortedMetadata($source)], [$answer['parts'][0], $answer['parts'][1], self::withSortedMetadata($answer['parts'][2])]);
+    }
+
+    public function testAFileTheModelCreatesStreamsAsAFilePartThatOnlyItsOwnerDownloads(): void
+    {
+        $parts = self::visible(SseReader::parts($this->reader($this->send('chart'))->read()));
+        $files = array_values(array_filter($parts, static fn (array $part): bool => 'file' === $part['type']));
+
+        self::assertCount(1, $files);
+        self::assertSame(['type' => 'file', 'mediaType' => 'image/png', 'filename' => 'chart.png'], array_diff_key($files[0], ['url' => true]));
+        $answer = $this->read($parts[0]['messageMetadata']['message']);
+        self::assertContains($files[0], $answer['parts'], 'the answer keeps the file part it streamed');
+
+        $download = $this->request('GET', $files[0]['url'], self::ANA, headers: ['Accept' => '*/*']);
+        self::assertSame(200, $download->getStatusCode());
+        self::assertSame(base64_decode(ScriptedAnthropic::CHART_PNG, true), $download->getContent());
+        self::assertSame('image/png', $download->getHeaders()['content-type'][0]);
+        self::assertSame(404, $this->request('GET', $files[0]['url'], self::BOB, headers: ['Accept' => '*/*'])->getStatusCode(), 'another person\'s file is not found');
+        self::assertSame(401, $this->http->request('GET', $files[0]['url'], ['headers' => ['Accept' => '*/*']])->getStatusCode());
+
+        $again = self::visible(SseReader::parts($this->reader($this->send('chart', $parts[0]['messageMetadata']['conversation']))->read()));
+        self::assertStringContainsString('In container_chart.', self::text($again), 'the next call runs in the container that holds the files');
+    }
+
+    /**
+     * @param list<array<string, string>> $files
+     */
+    private function send(string $text, ?string $conversation = null, array $files = []): ResponseInterface
+    {
+        return $this->request('POST', '/conversation_messages', self::ANA, [
+            'conversation' => $conversation,
+            'clientReference' => uniqid('ref-', true),
+            'text' => $text,
+            'files' => $files,
+            'context' => ['locale' => 'en', 'timezone' => 'UTC'],
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function read(string $iri): array
+    {
+        return $this->request('GET', $iri, self::ANA, headers: ['Accept' => 'application/ld+json'])->toArray();
+    }
+
+    /** @return array{filename: string, url: string} */
+    private static function file(string $filename, string $content): array
+    {
+        return ['filename' => $filename, 'url' => 'data:application/octet-stream;base64,'.base64_encode($content)];
+    }
+
+    private static function png(): string
+    {
+        return (string) base64_decode(ScriptedAnthropic::CHART_PNG, true);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $parts
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function visible(array $parts): array
+    {
+        return array_values(array_filter($parts, static fn (array $part): bool => 'data-status' !== $part['type']));
+    }
+
+    /** @param list<array<string, mixed>> $parts */
+    private static function text(array $parts): string
+    {
+        return implode('', array_column(array_filter($parts, static fn (array $part): bool => 'text-delta' === $part['type']), 'delta'));
+    }
+
+    /**
+     * @param array<string, mixed> $part
+     *
+     * @return array<string, mixed>
+     */
+    private static function withSortedMetadata(array $part): array
+    {
+        ksort($part['providerMetadata']['anthropic']);
+
+        return $part;
+    }
+}

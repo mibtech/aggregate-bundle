@@ -6,6 +6,7 @@ use Anthropic\Beta\Messages\BetaMessage;
 use Anthropic\Beta\Messages\BetaRawMessageStartEvent;
 use Anthropic\Beta\Messages\BetaTextBlock;
 use Anthropic\Client;
+use Anthropic\Core\FileParam;
 use Anthropic\Lib\Streaming\MessageAccumulator;
 
 final readonly class Claude
@@ -36,7 +37,7 @@ final readonly class Claude
      * @throws ChatBudgetExhausted
      * @throws AnswerCut
      */
-    public function stream(string $system, array $messages, array $tools, \Closure $onEvent): BetaMessage
+    public function stream(string $system, array $messages, array $tools, ?string $container, \Closure $onEvent): BetaMessage
     {
         $this->spend->assertAvailable();
         $stream = $this->client->beta->messages->createStream(
@@ -44,6 +45,7 @@ final readonly class Claude
             messages: $messages, // @phpstan-ignore argument.type (in the API's own shape, which the SDK maps by the API's names)
             model: $this->settings->model,
             cacheControl: ['type' => 'ephemeral'],
+            container: $this->settings->codeExecution ? $container : null,
             outputConfig: ['effort' => $this->settings->effort],
             system: $system,
             thinking: [...self::THINKING, 'block_binding' => ['prefix_mismatch_behavior' => 'drop_block']],
@@ -102,6 +104,35 @@ final readonly class Claude
         return $written;
     }
 
+    public function upload(string $content, string $filename, string $mediaType): string
+    {
+        return $this->client->files->upload(file: FileParam::fromString($content, $filename, $mediaType))->id;
+    }
+
+    /**
+     * @return array{string, string} the file's name and its content
+     *
+     * @throws \LengthException          above $maxBytes
+     * @throws \UnexpectedValueException for a file the API does not let out
+     */
+    public function download(string $fileId, int $maxBytes): array
+    {
+        $metadata = $this->client->files->retrieveMetadata($fileId);
+        if (false === $metadata->downloadable) {
+            throw new \UnexpectedValueException('The file cannot be downloaded.');
+        }
+        if ($metadata->sizeBytes > $maxBytes) {
+            throw new \LengthException(\sprintf('The file holds %d bytes, above the %d kept.', $metadata->sizeBytes, $maxBytes));
+        }
+
+        return [$metadata->filename, $this->client->files->download($fileId)];
+    }
+
+    public function delete(string $fileId): void
+    {
+        $this->client->files->delete($fileId);
+    }
+
     private function maxTokens(int $asked): int
     {
         return min($asked, $this->settings->maxOutputTokens, $this->spend->remaining());
@@ -119,6 +150,7 @@ final readonly class Claude
                 // The chat's tools return data that other people wrote: an address in it must not lead the model to send that data out.
                 'url_sources' => ['client_tool_results' => ['type' => 'none']],
             ]] : []),
+            ...($this->settings->codeExecution ? [['type' => 'code_execution_20260521', 'name' => 'code_execution']] : []),
         ];
     }
 

@@ -103,7 +103,7 @@ final class ChatEngineTest extends TestCase
     {
         $iris = self::createStub(IriConverterInterface::class);
         $iris->method('getIriFromResource')->willReturn('/users/1');
-        $settings = new ChatSettings('m', 'm', 'medium', false, false, 1, 'You answer.', ['en' => 'English'], 1, 1, 1, 1, 's', 1, 1, 1, 1, new CostWeights(1.0, 1.0, 1.0, 1.0, 1.0), null);
+        $settings = new ChatSettings('m', 'm', 'medium', false, false, 1, true, 'You answer.', ['en' => 'English'], 1, 1, 1, 1, 's', 1, 1, 1, 1, new CostWeights(1.0, 1.0, 1.0, 1.0, 1.0), null);
         $builder = new ContextBuilder(new TurnRecord(), $settings, new MockClock(), $iris, PropertyAccess::createPropertyAccessor(), new SensitiveFieldResolver(), new SensitivityApplier(new PseudonymService('k')));
 
         return $builder->system(new Conversation($person, new \DateTimeImmutable()));

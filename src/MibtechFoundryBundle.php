@@ -60,6 +60,7 @@ final class MibtechFoundryBundle extends AbstractBundle
                         ->enumNode('effort')->info('How much the model thinks and writes, sent as output_config.effort.')->values(['low', 'medium', 'high', 'xhigh', 'max'])->defaultValue('medium')->end()
                         ->booleanNode('web_search')->info('Lets the model search the web. Off: the model holds the person\'s data, and a page could get it to send that data out.')->defaultFalse()->end()
                         ->booleanNode('web_fetch')->info('Lets the model read a web page whose address the person wrote or a web search found. Off for the same reason as web_search.')->defaultFalse()->end()
+                        ->booleanNode('code_execution')->info('Lets the model run code in Anthropic\'s sandbox: it reads the spreadsheets a person attaches and creates files. Off: a spreadsheet cannot be attached, and no file is created.')->defaultTrue()->end()
                         ->integerNode('web_max_uses')->info('The most web searches, and the most web fetches, one call of the model may make.')->defaultValue(5)->min(1)->end()
                         ->stringNode('system_prompt')->info('What the model is told before every conversation.')->defaultValue(self::SYSTEM_PROMPT)->cannotBeEmpty()->end()
                         ->arrayNode('languages')
@@ -177,6 +178,7 @@ final class MibtechFoundryBundle extends AbstractBundle
                 $chat['web_search'],
                 $chat['web_fetch'],
                 $chat['web_max_uses'],
+                $chat['code_execution'],
                 $chat['system_prompt'],
                 $chat['languages'],
                 $chat['max_message_chars'],

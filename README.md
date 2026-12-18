@@ -145,6 +145,7 @@ mibtech_foundry:
         # web_search: false           # see Web search and web fetch
         # web_fetch: false
         # web_max_uses: 5             # the most searches, and the most fetches, one call of the model may make
+        # code_execution: true        # see Files and citations
         # access_expression: "is_granted('chat:use')"
         # system_prompt: ...
         # languages: { en: English, fr: French, ar: Arabic }  # the locales an answer may be written in
@@ -168,7 +169,7 @@ mibtech_foundry:
         #     writes_enabled: true    # off: no write is proposed, no proposal is applied
 ```
 
-The bundle maps its entities (`Conversation`, `ConversationMessage`, `ConversationMessageEvent`), resolves their user relation to `user_class`, and declares the `write_proposal` table, which only DBAL writes; a proposal is erased with its conversation. It ships no migrations: generate them in your project with `bin/console doctrine:migrations:diff`. PostgreSQL only.
+The bundle maps its entities (`Conversation`, `ConversationMessage`, `ConversationMessageEvent`, `ConversationFile`), resolves their user relation to `user_class`, and declares the `write_proposal` table, which only DBAL writes; a proposal is erased with its conversation. It ships no migrations: generate them in your project with `bin/console doctrine:migrations:diff`. PostgreSQL only.
 
 The chat calls Claude through Anthropic's PHP SDK (`anthropic-ai/sdk`), with the key in `ANTHROPIC_API_KEY`, read when the first answer is written. The SDK sends its requests through the PSR-18 client it finds: Symfony's HTTP client, which the bundle requires, unless the project has another. Composer may ask whether to allow the `php-http/discovery` plugin; the bundle does not need it.
 
@@ -184,6 +185,26 @@ The title and the summary are asked at effort `low`, so the model's thinking lea
 - `model` now defaults to `claude-opus-5-5`; `effort` defaults to `medium`, the level Claude Opus 5.5 takes when none is sent.
 - An answer's `turn_record` is now kept in the Messages API's own shape. An answer kept before the upgrade is sent back to the model as its text, without its tool calls and results. An answer still awaiting a client tool's outputs at the upgrade cannot go on: sending the outputs ends it as failed, with `errorCode: chat.not_resumable`; the person asks again.
 - The token usage embedded in `conversation_message` gains `usage_web_searches`: generate a migration with `bin/console doctrine:migrations:diff`.
+
+#### Upgrading to files and citations
+
+- The new `conversation_file` table holds the files of the conversations, and `conversation` gains `container_id` and `container_expires_at`: generate a migration with `bin/console doctrine:migrations:diff`.
+- A message carries its files in its JSON body, base64: PHP's `post_max_size` (and any proxy's body limit) must allow about 70 MB to take five files of 10 MB.
+- Code execution is on by default; set `code_execution: false` to keep the chat as it was, without spreadsheets and without files created.
+
+#### Files and citations
+
+A person attaches files to a message in `files`, each as the AI SDK sends a file part: `{"filename": "report.pdf", "url": "data:application/pdf;base64,…"}`. The chat takes images (JPEG, PNG, GIF, WebP) and PDF, and, while `code_execution` is on, Excel (`.xlsx`, `.xls`) and CSV; at most 5 files of 10 MB each. The type is read from the content, never from the URL or the name, except that a text file named `.csv` is a CSV; any other file is refused with a 422. A file is stored in the bundle's `conversation_file` table, belongs to its conversation, and is erased with it.
+
+The worker sends each file once to Anthropic's Files API, and the question then goes to the model with it: an image as an image block, a PDF as a document block with citations on, a spreadsheet into the code-execution container (`container_upload`). Later turns send the same blocks back. The question keeps a `file` part per file (`mediaType`, `filename`, `url`), before its text. When a conversation is erased, its files are deleted from the Files API too; a deletion that fails is logged as an error with the file's id.
+
+With `code_execution` on, the request adds Anthropic's server tool `code_execution_20260521`. Each file the model's code creates is downloaded from the Files API, stored, and streamed as a `file` part, `{"type": "file", "url": "/conversation_files/…", "mediaType": "image/png", "filename": "chart.png"}`, kept in the answer. `filename` is outside the stream chunk's schema, which allows it; the AI SDK keeps the part's `url` and `mediaType`. A created file above 10 MB, or one the API will not let out, is not kept, and an error is logged. The container is reused while it lives, so the next turn finds the files of the earlier ones.
+
+`GET /conversation_files/{id}` downloads a file, as the person whose conversation it is: another person's file, or one of a deleted conversation, is not found. The id is random. The response is always an attachment, in the type read from the content, with `X-Content-Type-Options: nosniff` and a sandboxing `Content-Security-Policy`, since a created file may hold HTML or a script.
+
+An answer that cites an attached PDF streams each citation as a `source-document` part (`sourceId`, `mediaType`, `title` and `filename`, the file's name), after the text that cites it, with the citation as the model wrote it (`cited_text`, its pages) in `providerMetadata.anthropic`, as the AI SDK's own Anthropic provider sends one.
+
+Code execution is billed by the time its container runs, which the API does not report with an answer's usage: the budget does not count it. The `_20260209` web tools run code of their own to filter results, and Anthropic advises against declaring `code_execution` beside them, as two execution environments can confuse the model. The bundle declares both when both are on; that pairing has not been checked with a real call.
 
 #### Web search and web fetch
 
@@ -239,16 +260,17 @@ Each route is the access expression's and the owner's only: another person's con
 | `PATCH /conversations/{id}` | Renames it; a title you set is never replaced by a generated one. |
 | `DELETE /conversations/{id}` | Leaves your list at once; erased `purge_days` later. |
 | `GET /conversations/{id}/stream` | Follows the answer being written, from `Last-Event-ID` when sent; `204` when none is. |
-| `POST /conversation_messages` | Sends a message (with `conversation: null`, starts a conversation) and streams its answer. With `toolOutputs` instead of text, resumes an answer that waits for the client. |
+| `POST /conversation_messages` | Sends a message (with `conversation: null`, starts a conversation), with its `files` if any, and streams its answer. With `toolOutputs` instead of text, resumes an answer that waits for the client. |
 | `GET /conversation_messages/{id}` | One message. |
+| `GET /conversation_files/{id}` | Downloads a file of one of your conversations, as a `file` part names it. |
 | `POST /conversation_messages/{id}/stop` | Stops an answer being written; a queued one ends at once. |
-| `POST /conversation_messages/{id}/regenerate` | Answers a question again, or a new version of it with `text`. |
+| `POST /conversation_messages/{id}/regenerate` | Answers a question again, or a new version of it with `text`, which keeps the question's files. |
 | `POST /conversation_messages/{id}/select` | Shows another version of a message. Pending proposals of the messages no longer shown expire. |
 | `POST /conversation_messages/{id}/apply` | Applies a proposal of the message, `{"proposal": "prp_…"}` (its `approval.id`), and answers its part with the outcome. |
 
 An answer streams as server-sent events in the Vercel AI SDK UI message stream, version 1 (`x-vercel-ai-ui-message-stream: v1`), and ends with `data: [DONE]`. Each event has an id, so a client that lost the connection follows again from where it stopped. A refusal is a problem document with a translated `detail` and a `reason`: `chat.message_in_progress` (409), `chat.not_regenerable` (409), `chat.no_pending_tool_call` (409), `chat.tool_outputs_mismatch` (422), and `chat.personal_budget_exhausted` or `chat.budget_exhausted` (429) once a monthly budget is spent.
 
-The stream uses the standard chunks only, and a message's `parts` are the AI SDK `UIMessage` parts these chunks build: `step-start`, `text`, `reasoning`, `dynamic-tool` and `source-url`. A message read later is in the same shape.
+The stream uses the standard chunks only, and a message's `parts` are the AI SDK `UIMessage` parts these chunks build: `step-start`, `text`, `reasoning`, `dynamic-tool`, `source-url`, `source-document` and `file`. A message read later is in the same shape.
 
 Each tool call of an answer streams as `tool-input-start` and `tool-input-available` (`dynamic: true`, with `toolName` and `input`), then `tool-output-available` or `tool-output-error` (`errorText`, in the answer's language). A read's `output` is the API call it made, `{"resource": "contacts", "url": "/contacts/12"}`, for a client to open in its own screens; any other tool's `output` is null, so the rows the model read are not sent to the client. A client names each step from its `toolName`. A call still open when its answer ends gets a `tool-output-error` before the answer finishes, and is stored so.
 

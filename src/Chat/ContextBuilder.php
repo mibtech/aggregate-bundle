@@ -4,7 +4,9 @@ namespace Mibtech\FoundryBundle\Chat;
 
 use ApiPlatform\Metadata\IriConverterInterface;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
+use Mibtech\FoundryBundle\Chat\Entity\ConversationFile;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
+use Mibtech\FoundryBundle\Chat\Enum\ConversationMessagePartType;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageRole;
 use Mibtech\FoundryBundle\Chat\Enum\ConversationMessageStatus;
 use Mibtech\FoundryBundle\Sensitivity\SensitiveFieldResolver;
@@ -74,6 +76,10 @@ final readonly class ContextBuilder
      */
     public function build(Conversation $conversation, ConversationMessage $answer): array
     {
+        $files = [];
+        foreach ($conversation->getFiles() as $file) {
+            $files[(string) $this->iris->getIriFromResource($file)] = $file;
+        }
         $messages = [];
         if (null !== $conversation->getSummary()) {
             $messages[] = ['role' => 'user', 'content' => self::SUMMARY_PREFIX.$conversation->getSummary()];
@@ -85,7 +91,7 @@ final readonly class ContextBuilder
             }
 
             if (ConversationMessageRole::User === $message->getRole()) {
-                $messages[] = ['role' => 'user', 'content' => $message->getModelText() ?? $message->getText()];
+                $messages[] = ['role' => 'user', 'content' => $this->questionContent($message, $files)];
 
                 continue;
             }
@@ -106,6 +112,26 @@ final readonly class ContextBuilder
         }
 
         return $messages;
+    }
+
+    /**
+     * @param array<string, ConversationFile> $files the conversation's files, by their URL
+     *
+     * @return string|list<array<string, mixed>>
+     */
+    private function questionContent(ConversationMessage $question, array $files): string|array
+    {
+        $text = $question->getModelText() ?? $question->getText();
+        $blocks = [];
+        foreach ($question->getParts() as $part) {
+            $file = ConversationMessagePartType::File->value === $part['type'] ? ($files[$part['url']] ?? null) : null;
+            $block = null === $file ? null : ChatFiles::block($file, $this->settings->codeExecution);
+            if (null !== $block) {
+                $blocks[] = $block;
+            }
+        }
+
+        return [] === $blocks ? $text : [...$blocks, ['type' => 'text', 'text' => $text]];
     }
 
     private function nameOf(object $person): ?string

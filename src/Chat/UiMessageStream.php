@@ -26,6 +26,9 @@ final class UiMessageStream
 
     private bool $continuing = false;
 
+    /** @var list<array<string, mixed>> */
+    private array $heldSources = [];
+
     /**
      * @param \Closure(ServerEvent): mixed $send
      * @param list<array<string, mixed>>   $parts the stored parts of the answer it continues
@@ -114,6 +117,10 @@ final class UiMessageStream
         if (null !== $this->openTextId) {
             $this->part(['type' => 'text-end', 'id' => $this->openTextId]);
             $this->openTextId = null;
+            foreach ($this->heldSources as $source) {
+                $this->part($source);
+            }
+            $this->heldSources = [];
         }
         if (null !== $this->openReasoningId) {
             $this->part(['type' => 'reasoning-end', 'id' => $this->openReasoningId]);
@@ -126,6 +133,30 @@ final class UiMessageStream
         $sources = \count(array_filter($this->parts, static fn (array $part): bool => ConversationMessagePartType::SourceUrl->value === $part['type']));
         $this->kept = true;
         $this->part(['type' => 'source-url', 'sourceId' => 's'.$sources, 'url' => $url, ...(null === $title ? [] : ['title' => $title])]);
+    }
+
+    /**
+     * @param array<string, mixed> $citation the model's citation, as the API wrote it
+     */
+    public function sourceDocument(string $mediaType, string $title, array $citation): void
+    {
+        $sources = \count(array_filter($this->parts, static fn (array $part): bool => ConversationMessagePartType::SourceDocument->value === $part['type']));
+        $sources += \count($this->heldSources);
+        $this->kept = true;
+        $source = ['type' => 'source-document', 'sourceId' => 'd'.$sources, 'mediaType' => $mediaType, 'title' => $title, 'filename' => $title, 'providerMetadata' => ['anthropic' => $citation]];
+        if (null === $this->openTextId) {
+            $this->part($source);
+        } else {
+            $this->heldSources[] = $source;
+        }
+    }
+
+    /** @param array{mediaType: string, filename: string, url: string} $file */
+    public function file(array $file): void
+    {
+        $this->endOpenPart();
+        $this->kept = true;
+        $this->part(['type' => 'file', 'url' => $file['url'], 'mediaType' => $file['mediaType'], 'filename' => $file['filename']]);
     }
 
     public function toolCall(string $toolCallId, string $toolName, object $input): void
@@ -287,6 +318,8 @@ final class UiMessageStream
             'text-end' => $this->keepEnd(ConversationMessagePartType::Text),
             'reasoning-end' => $this->keepEnd(ConversationMessagePartType::Reasoning),
             'source-url' => $this->parts[] = ['type' => ConversationMessagePartType::SourceUrl->value, ...array_intersect_key($part, ['sourceId' => true, 'url' => true, 'title' => true])],
+            'source-document' => $this->parts[] = ['type' => ConversationMessagePartType::SourceDocument->value, ...array_intersect_key($part, ['sourceId' => true, 'mediaType' => true, 'title' => true, 'filename' => true, 'providerMetadata' => true])],
+            'file' => $this->parts[] = ['type' => ConversationMessagePartType::File->value, ...array_intersect_key($part, ['mediaType' => true, 'filename' => true, 'url' => true])],
             'tool-input-available' => $this->parts[] = ['type' => ConversationMessagePartType::DynamicTool->value, 'toolCallId' => $part['toolCallId'], 'toolName' => $part['toolName'], 'state' => ConversationMessage::TOOL_AWAITING, 'input' => $part['input']],
             'tool-output-available', 'tool-output-error' => $this->settle($part['toolCallId'], $part['output'] ?? null, $part['errorText'] ?? null),
             'tool-approval-request' => $this->settle($part['toolCallId'], approval: ['id' => $part['approvalId'], 'descriptor' => $part['approvalDescriptor']]),

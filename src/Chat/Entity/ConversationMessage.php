@@ -175,18 +175,21 @@ class ConversationMessage
     #[ORM\Column(type: Types::JSON)]
     #[Groups([self::READ])]
     #[ApiProperty(
-        description: 'The message as an AI SDK UIMessage\'s parts. Each tool call of an answer is a `dynamic-tool` part; a proposed change is the `propose` call awaiting approval, shown with what became of it, read now.',
+        description: 'The message as an AI SDK UIMessage\'s parts. Each tool call of an answer is a `dynamic-tool` part; a proposed change is the `propose` call awaiting approval, shown with what became of it, read now. A file the person attached, or the model created, is a `file` part; a passage of an attached document the answer cites is a `source-document` part.',
         schema: [
             'type' => 'array',
             'items' => [
                 'type' => 'object',
                 'properties' => [
-                    'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::Reasoning->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value, ConversationMessagePartType::SourceUrl->value]],
+                    'type' => ['type' => 'string', 'enum' => [ConversationMessagePartType::Text->value, ConversationMessagePartType::Reasoning->value, ConversationMessagePartType::DynamicTool->value, ConversationMessagePartType::StepStart->value, ConversationMessagePartType::SourceUrl->value, ConversationMessagePartType::SourceDocument->value, ConversationMessagePartType::File->value]],
                     'id' => ['type' => 'string'],
                     'text' => ['type' => 'string', 'description' => 'A text, or a reasoning: a summary of what the model thought.'],
                     'sourceId' => ['type' => 'string'],
-                    'url' => ['type' => 'string', 'description' => 'A source: the page a web search or a web fetch read.'],
+                    'url' => ['type' => 'string', 'description' => 'A `source-url`: the page a web search or a web fetch read. A `file`: where to download it, as the person whose conversation it is.'],
                     'title' => ['type' => 'string'],
+                    'mediaType' => ['type' => 'string', 'description' => 'A `file` or a `source-document`: its type, read from its content.'],
+                    'filename' => ['type' => 'string'],
+                    'providerMetadata' => ['type' => 'object', 'description' => 'A `source-document`: `anthropic` holds the citation as the model wrote it: `cited_text`, and its pages or characters.'],
                     'toolCallId' => ['type' => 'string'],
                     'toolName' => ['type' => 'string'],
                     'state' => ['type' => 'string', 'enum' => [self::PART_DONE, self::TOOL_AWAITING, self::TOOL_APPROVAL_REQUESTED, self::TOOL_APPROVAL_RESPONDED, self::TOOL_DONE, self::TOOL_FAILED, self::TOOL_DENIED]],
@@ -271,11 +274,12 @@ class ConversationMessage
 
     /**
      * @param array{locale: string, timezone: string, query?: ?string} $context
+     * @param list<array<string, mixed>>                               $fileParts
      */
-    public static function fromPerson(Conversation $conversation, string $text, ?string $clientReference, array $context, \DateTimeImmutable $now): self
+    public static function fromPerson(Conversation $conversation, string $text, ?string $clientReference, array $context, \DateTimeImmutable $now, array $fileParts = []): self
     {
         $message = new self($conversation, ConversationMessageRole::User, $now);
-        $message->parts = [['type' => ConversationMessagePartType::Text->value, 'text' => $text]];
+        $message->parts = [...$fileParts, ['type' => ConversationMessagePartType::Text->value, 'text' => $text]];
         $message->clientReference = $clientReference;
         $message->context = $context;
 
@@ -338,6 +342,12 @@ class ConversationMessage
     public function getPartsAsSent(): array
     {
         return array_map(self::readPart(...), $this->parts);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function getFileParts(): array
+    {
+        return array_values(array_filter($this->parts, static fn (array $part): bool => ConversationMessagePartType::File->value === $part['type']));
     }
 
     public function getText(): string

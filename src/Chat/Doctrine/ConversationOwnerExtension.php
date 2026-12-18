@@ -8,6 +8,7 @@ use ApiPlatform\Doctrine\Orm\Util\QueryNameGeneratorInterface;
 use ApiPlatform\Metadata\Operation;
 use Doctrine\ORM\QueryBuilder;
 use Mibtech\FoundryBundle\Chat\Entity\Conversation;
+use Mibtech\FoundryBundle\Chat\Entity\ConversationFile;
 use Mibtech\FoundryBundle\Chat\Entity\ConversationMessage;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
@@ -30,7 +31,7 @@ final readonly class ConversationOwnerExtension implements QueryCollectionExtens
 
     private function restrict(QueryBuilder $queryBuilder, QueryNameGeneratorInterface $queryNameGenerator, string $resourceClass): void
     {
-        if (!\in_array($resourceClass, [Conversation::class, ConversationMessage::class], true)) {
+        if (!\in_array($resourceClass, [Conversation::class, ConversationMessage::class, ConversationFile::class], true)) {
             return;
         }
 
@@ -43,7 +44,7 @@ final readonly class ConversationOwnerExtension implements QueryCollectionExtens
 
         $root = $queryBuilder->getRootAliases()[0];
         $conversation = $root;
-        if (ConversationMessage::class === $resourceClass) {
+        if (Conversation::class !== $resourceClass) {
             $conversation = $queryNameGenerator->generateJoinAlias('conversation');
             $queryBuilder->innerJoin(\sprintf('%s.conversation', $root), $conversation);
         }

@@ -7,6 +7,7 @@ use ApiPlatform\State\ProcessorInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use Mibtech\FoundryBundle\Chat\AnswerLauncher;
 use Mibtech\FoundryBundle\Chat\AnswerToWrite;
+use Mibtech\FoundryBundle\Chat\ChatFiles;
 use Mibtech\FoundryBundle\Chat\ContextBuilder;
 use Mibtech\FoundryBundle\Chat\ConversationBusy;
 use Mibtech\FoundryBundle\Chat\ConversationLock;
@@ -34,6 +35,7 @@ final readonly class SendMessageProcessor implements ProcessorInterface
     public function __construct(
         private AnswerLauncher $launcher,
         private ContextBuilder $contextBuilder,
+        private ChatFiles $files,
         private ChatProposals $proposals,
         private ConversationLock $lock,
         private ConversationRepository $conversations,
@@ -85,7 +87,8 @@ final readonly class SendMessageProcessor implements ProcessorInterface
         $conversation->getAwaitingAnswer()?->abandonClientCalls($this->translator->trans('client_tool_not_run', [], 'chat', $locale));
         $outcomes = $this->proposals->outcomesOf($conversation);
         $text = trim((string) $data->text);
-        $question = ConversationMessage::fromPerson($conversation, $text, (string) $data->clientReference, $messageContext, $now);
+        $files = $this->files->attach($conversation, ...$data->files);
+        $question = ConversationMessage::fromPerson($conversation, $text, (string) $data->clientReference, $messageContext, $now, array_map($this->files->part(...), $files));
         $question->sentToModelAs($this->contextBuilder->modelText($text, $messageContext, $outcomes));
         $answer = ConversationMessage::answerTo($conversation, $now);
         $this->lock->claim($conversation, $answer);
@@ -93,6 +96,9 @@ final readonly class SendMessageProcessor implements ProcessorInterface
         $this->em->persist($conversation);
         $this->em->persist($question);
         $this->em->persist($answer);
+        foreach ($files as $file) {
+            $this->em->persist($file);
+        }
 
         return [$question, $answer];
     }

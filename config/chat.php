@@ -5,6 +5,7 @@ use Mibtech\FoundryBundle\Chat\AnswerEvents;
 use Mibtech\FoundryBundle\Chat\AnswerLauncher;
 use Mibtech\FoundryBundle\Chat\AnswerTail;
 use Mibtech\FoundryBundle\Chat\ChatAfterAnswer;
+use Mibtech\FoundryBundle\Chat\ChatFiles;
 use Mibtech\FoundryBundle\Chat\ChatJobFailedListener;
 use Mibtech\FoundryBundle\Chat\ChatSettings;
 use Mibtech\FoundryBundle\Chat\ChatSpend;
@@ -22,6 +23,7 @@ use Mibtech\FoundryBundle\Chat\Extension\WritePolicyInterface;
 use Mibtech\FoundryBundle\Chat\LostAnswers;
 use Mibtech\FoundryBundle\Chat\Message\WriteAnswer;
 use Mibtech\FoundryBundle\Chat\MessageHandler\WriteAnswerHandler;
+use Mibtech\FoundryBundle\Chat\Repository\ConversationFileRepository;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationMessageEventRepository;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationMessageRepository;
 use Mibtech\FoundryBundle\Chat\Repository\ConversationRepository;
@@ -32,6 +34,7 @@ use Mibtech\FoundryBundle\Chat\Serializer\ConversationMessageNormalizer;
 use Mibtech\FoundryBundle\Chat\ShownThread;
 use Mibtech\FoundryBundle\Chat\State\ApplyProposalProcessor;
 use Mibtech\FoundryBundle\Chat\State\ConversationDeleteProcessor;
+use Mibtech\FoundryBundle\Chat\State\ConversationFileProvider;
 use Mibtech\FoundryBundle\Chat\State\ConversationRenameProcessor;
 use Mibtech\FoundryBundle\Chat\State\ConversationStreamProvider;
 use Mibtech\FoundryBundle\Chat\State\RegenerateProcessor;
@@ -56,6 +59,7 @@ use Mibtech\FoundryBundle\Chat\Tool\ToolInterface;
 use Mibtech\FoundryBundle\Chat\Tool\TreatedParameters;
 use Mibtech\FoundryBundle\Chat\TurnRecord;
 use Mibtech\FoundryBundle\Chat\UserRightsWritePolicy;
+use Mibtech\FoundryBundle\Chat\Validator\ChatFileValidator;
 use Mibtech\FoundryBundle\Chat\Validator\ChatLanguageValidator;
 use Mibtech\FoundryBundle\Chat\Validator\ChatMessageLengthValidator;
 use Mibtech\FoundryBundle\Chat\Validator\ClientToolsValidator;
@@ -80,7 +84,7 @@ use function Symfony\Component\DependencyInjection\Loader\Configurator\tagged_it
 return static function (ContainerConfigurator $container): void {
     $services = $container->services();
 
-    foreach ([ConversationRepository::class, ConversationMessageRepository::class, ConversationMessageEventRepository::class] as $repository) {
+    foreach ([ConversationRepository::class, ConversationMessageRepository::class, ConversationMessageEventRepository::class, ConversationFileRepository::class] as $repository) {
         $services->set($repository)
             ->args([service('doctrine')])
             ->tag('doctrine.repository_service');
@@ -199,7 +203,7 @@ return static function (ContainerConfigurator $container): void {
         ->tag('api_platform.doctrine.orm.query_extension.collection')
         ->tag('api_platform.doctrine.orm.query_extension.item');
 
-    foreach ([ChatMessageLengthValidator::class, ChatLanguageValidator::class] as $validator) {
+    foreach ([ChatMessageLengthValidator::class, ChatLanguageValidator::class, ChatFileValidator::class] as $validator) {
         $services->set($validator)->args([service(ChatSettings::class)])->tag('validator.constraint_validator');
     }
     $services->set(ClientToolsValidator::class)->args([service(Toolbox::class)])->tag('validator.constraint_validator');
@@ -215,6 +219,9 @@ return static function (ContainerConfigurator $container): void {
 
     $services->set(ContextBuilder::class)
         ->args([service(TurnRecord::class), service(ChatSettings::class), service('clock'), service('api_platform.iri_converter'), service('property_accessor'), service(SensitiveFieldResolver::class), service(SensitivityApplier::class)]);
+
+    $services->set(ChatFiles::class)
+        ->args([service(Claude::class), service(ConversationFileRepository::class), service('api_platform.iri_converter'), service('clock'), service('logger')]);
 
     $services->set(ContextTrimmer::class)
         ->args([service(Claude::class), service(TurnRecord::class), service(ChatSettings::class), service('logger')]);
@@ -269,6 +276,7 @@ return static function (ContainerConfigurator $container): void {
             service(StopSignal::class),
             service(ChatSpend::class),
             service(ContextBuilder::class),
+            service(ChatFiles::class),
             service(TurnRecord::class),
             service(ConversationRepository::class),
             service('doctrine.orm.entity_manager'),
@@ -299,7 +307,7 @@ return static function (ContainerConfigurator $container): void {
         ->tag('kernel.event_listener', ['event' => WorkerMessageFailedEvent::class]);
 
     $services->set(PurgeConversations::class)
-        ->args([service(ConversationRepository::class), service(ConversationMessageEventRepository::class), service(ChatSettings::class), service('clock'), service('logger')])
+        ->args([service(ConversationRepository::class), service(ConversationMessageEventRepository::class), service(ConversationFileRepository::class), service(Claude::class), service(ChatSettings::class), service('clock'), service('logger')])
         ->tag('scheduler.task', ['trigger' => 'every', 'frequency' => '1 day', 'schedule' => 'chat']);
 
     $services->set(ReapLostAnswers::class)
@@ -308,6 +316,10 @@ return static function (ContainerConfigurator $container): void {
 
     $services->set(ConversationStreamProvider::class)
         ->args([service('api_platform.doctrine.orm.state.item_provider'), service(AnswerTail::class)])
+        ->tag('api_platform.state_provider');
+
+    $services->set(ConversationFileProvider::class)
+        ->args([service('api_platform.doctrine.orm.state.item_provider')])
         ->tag('api_platform.state_provider');
 
     $services->set(ConversationRenameProcessor::class)
@@ -322,6 +334,7 @@ return static function (ContainerConfigurator $container): void {
         ->args([
             service(AnswerLauncher::class),
             service(ContextBuilder::class),
+            service(ChatFiles::class),
             service(ChatProposals::class),
             service(ConversationLock::class),
             service(ConversationRepository::class),
