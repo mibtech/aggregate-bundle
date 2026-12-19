@@ -39,7 +39,7 @@ final class EnumFilterTest extends KernelTestCase
         $em = self::getContainer()->get('doctrine.orm.entity_manager');
         \assert($em instanceof EntityManagerInterface);
         $queryBuilder = $em->createQueryBuilder()->select('o')->from(Article::class, 'o');
-        $parameter = new QueryParameter(key: 'status', property: 'status')->setValue($value);
+        $parameter = new QueryParameter(key: 'status', property: 'status')->withValue($value);
 
         new EnumFilter(ArticleStatus::class)->apply($queryBuilder, new QueryNameGenerator(), Article::class, context: ['parameter' => $parameter]);
 

@@ -44,7 +44,7 @@ final readonly class SelfIriFilter implements FilterInterface, OpenApiParameterF
 
         $ids = array_map(fn (mixed $iri): mixed => $this->id((string) $iri, $resourceClass, $queryBuilder), (array) $value);
         new ExactFilter()->apply($queryBuilder, $queryNameGenerator, $resourceClass, $operation, [
-            'parameter' => (clone $parameter)->setValue(\is_array($value) ? $ids : $ids[0]),
+            'parameter' => $parameter->withValue(\is_array($value) ? $ids : $ids[0]),
             'operator' => $operator,
         ] + $context);
     }

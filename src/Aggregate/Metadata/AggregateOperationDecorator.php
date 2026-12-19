@@ -97,11 +97,11 @@ final readonly class AggregateOperationDecorator implements ResourceMetadataColl
         $parameters = new Parameters();
         foreach ($collection->getParameters() ?? [] as $key => $parameter) {
             if (!self::isSortKey((string) $key)) {
-                $parameters->add((string) $key, clone $parameter);
+                $parameters = $parameters->with((string) $key, $parameter);
             }
         }
         foreach ($this->ownParameters($declaration) as $key => $parameter) {
-            $parameters->add($key, $parameter->withKey($key));
+            $parameters = $parameters->with($key, $parameter->withKey($key));
         }
 
         $template = \sprintf('/%s/aggregate{._format}', $declaration->route);

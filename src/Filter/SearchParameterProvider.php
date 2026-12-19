@@ -17,7 +17,7 @@ final readonly class SearchParameterProvider implements ParameterProviderInterfa
     {
     }
 
-    public function provide(Parameter $parameter, array $parameters = [], array $context = []): ?Operation
+    public function provide(Parameter $parameter, array $parameters = [], array $context = []): Parameter
     {
         $operation = $context['operation'];
         \assert($operation instanceof Operation);
@@ -31,10 +31,7 @@ final readonly class SearchParameterProvider implements ParameterProviderInterfa
             $parameter->getProperties() ?? [],
             fn (string $path): bool => $this->readAccess->mayReadProperty($resource, explode('.', $path)[0]) && $this->readAccess->mayRead($entity, $path),
         ));
-        $narrowed = [] === $allowed ? $parameter->withFilter(new MatchNothingFilter()) : $parameter->withProperties($allowed);
-        // On API Platform 5.0, ParameterProvider keeps its own Parameters list, so the narrowed parameter goes into that list.
-        $operation->getParameters()?->add((string) $parameter->getKey(), $narrowed);
 
-        return null;
+        return [] === $allowed ? $parameter->withFilter(new MatchNothingFilter()) : $parameter->withProperties($allowed);
     }
 }

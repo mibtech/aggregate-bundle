@@ -44,7 +44,7 @@ final class TextFilter implements FilterInterface, OpenApiParameterFilterInterfa
             if (!\is_string($operand) || '' === $operand) {
                 continue;
             }
-            $operandContext = ['parameter' => (clone $parameter)->setValue($operand)] + $context;
+            $operandContext = ['parameter' => $parameter->withValue($operand)] + $context;
             if ('ne' === $operator) {
                 new ExactFilter()->apply($queryBuilder, $queryNameGenerator, $resourceClass, $operation, ['operator' => '!='] + $operandContext);
             } elseif (isset(self::SEARCHES[$operator])) {

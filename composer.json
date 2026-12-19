@@ -15,8 +15,8 @@
         "php": ">=8.5",
         "ext-intl": "*",
         "anthropic-ai/sdk": "^1.22",
-        "api-platform/doctrine-orm": "^5.0.9",
-        "api-platform/symfony": "^5.0.9",
+        "api-platform/doctrine-orm": "^5.1",
+        "api-platform/symfony": "^5.1",
         "doctrine/dbal": "^4.5",
         "doctrine/doctrine-bundle": "^3.2",
         "doctrine/orm": "^3.7",
@@ -47,7 +47,7 @@
         "symfony/yaml": "^8.1"
     },
     "require-dev": {
-        "api-platform/test": "^5.0.9",
+        "api-platform/test": "^5.1",
         "friendsofphp/php-cs-fixer": "^3.90",
         "phpstan/phpstan": "^2.1",
         "phpstan/phpstan-doctrine": "^2.0",
