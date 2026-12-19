@@ -111,13 +111,13 @@ final readonly class QueryParameterDecorator implements ResourceMetadataCollecti
                     }
                 }
             }
-            $withDefaults->add($key, $parameter);
+            $withDefaults = $withDefaults->with($key, $parameter);
         }
 
         foreach ($declared as $base => $properties) {
             if (!$parameters->has($base)) {
                 // API Platform's strict validation compares the query's top-level key (`order`) with the expanded keys (`order[email]`), so it refuses every sort without this.
-                $withDefaults->add($base, new QueryParameter(
+                $withDefaults = $withDefaults->with($base, new QueryParameter(
                     key: $base,
                     openApi: false,
                     hydra: false,

@@ -29,7 +29,7 @@ final readonly class EnumFilter implements FilterInterface, OpenApiParameterFilt
         \assert($parameter instanceof Parameter);
         $value = $parameter->getValue();
         if (\is_array($value) && !array_is_list($value)) {
-            $context = ['parameter' => (clone $parameter)->setValue($value['ne'] ?? null), 'operator' => '!='] + $context;
+            $context = ['parameter' => $parameter->withValue($value['ne'] ?? null), 'operator' => '!='] + $context;
         }
 
         new ExactFilter()->apply($queryBuilder, $queryNameGenerator, $resourceClass, $operation, $context);

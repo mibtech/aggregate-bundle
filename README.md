@@ -7,7 +7,7 @@ Foundry's Symfony bundle for API Platform resources:
 - sensitive fields: hidden or pseudonymised for any caller but a person signed in to the API;
 - an in-app AI chat: conversations streamed in the Vercel AI SDK UI message stream, answered by a Messenger worker that reads the API as the person.
 
-Requires PHP 8.5, Symfony 8.1, API Platform 5 with Doctrine ORM 3, and PostgreSQL (the queries use `date_trunc` and window functions).
+Requires PHP 8.5, Symfony 8.1, API Platform 5.1 with Doctrine ORM 3, and PostgreSQL (the queries use `date_trunc` and window functions).
 
 ## Install
 

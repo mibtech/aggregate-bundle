@@ -19,7 +19,7 @@ final readonly class IriTreeParameterProvider implements ParameterProviderInterf
     ) {
     }
 
-    public function provide(Parameter $parameter, array $parameters = [], array $context = []): ?Operation
+    public function provide(Parameter $parameter, array $parameters = [], array $context = []): Operation|Parameter|null
     {
         $value = $parameter->getValue();
         if (null !== $value && !$value instanceof ParameterNotFound) {
